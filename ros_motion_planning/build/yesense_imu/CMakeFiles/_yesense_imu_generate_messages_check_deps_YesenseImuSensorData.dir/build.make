@@ -54,7 +54,7 @@ CMAKE_BINARY_DIR = /home/lcy/robot_graduation/ros_motion_planning/build
 include yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuSensorData.dir/progress.make
 
 yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuSensorData:
-	cd /home/lcy/robot_graduation/ros_motion_planning/build/yesense_imu && ../catkin_generated/env_cached.sh /usr/bin/python3 /opt/ros/noetic/share/genmsg/cmake/../../../lib/genmsg/genmsg_check_deps.py yesense_imu /home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg yesense_imu/YesenseImuLocation:geometry_msgs/Accel:yesense_imu/YesenseImuEulerAngle:geometry_msgs/Vector3:yesense_imu/YesenseImuQuaternion
+	cd /home/lcy/robot_graduation/ros_motion_planning/build/yesense_imu && ../catkin_generated/env_cached.sh /usr/bin/python3 /opt/ros/noetic/share/genmsg/cmake/../../../lib/genmsg/genmsg_check_deps.py yesense_imu /home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg geometry_msgs/Vector3:yesense_imu/YesenseImuEulerAngle:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuQuaternion:geometry_msgs/Accel
 
 _yesense_imu_generate_messages_check_deps_YesenseImuSensorData: yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuSensorData
 _yesense_imu_generate_messages_check_deps_YesenseImuSensorData: yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuSensorData.dir/build.make
