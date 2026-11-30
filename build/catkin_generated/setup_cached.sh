@@ -9,7 +9,6 @@
 # modified environment variables
 export CMAKE_PREFIX_PATH="/home/lcy/robot_graduation/devel:$CMAKE_PREFIX_PATH"
 export LD_LIBRARY_PATH="/home/lcy/robot_graduation/devel/lib:$LD_LIBRARY_PATH"
-export PATH='/opt/ros/noetic/bin:/home/lcy/node-v24.16.0-linux-arm64/bin:/home/lcy/.config/Code/User/globalStorage/github.copilot-chat/debugCommand:/home/lcy/.config/Code/User/globalStorage/github.copilot-chat/copilotCli:/home/lcy/node-v24.16.0-linux-arm64/bin:/home/lcy/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/home/lcy/.vscode/extensions/ms-python.debugpy-2026.6.0-linux-arm64/bundled/scripts/noConfigScripts'
 export PKG_CONFIG_PATH="/home/lcy/robot_graduation/devel/lib/pkgconfig:$PKG_CONFIG_PATH"
 export PWD='/home/lcy/robot_graduation/build'
 export PYTHONPATH="/home/lcy/robot_graduation/devel/lib/python3/dist-packages:$PYTHONPATH"

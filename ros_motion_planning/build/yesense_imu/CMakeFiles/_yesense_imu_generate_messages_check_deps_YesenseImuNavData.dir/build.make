@@ -54,7 +54,7 @@ CMAKE_BINARY_DIR = /home/lcy/robot_graduation/ros_motion_planning/build
 include yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuNavData.dir/progress.make
 
 yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuNavData:
-	cd /home/lcy/robot_graduation/ros_motion_planning/build/yesense_imu && ../catkin_generated/env_cached.sh /usr/bin/python3 /opt/ros/noetic/share/genmsg/cmake/../../../lib/genmsg/genmsg_check_deps.py yesense_imu /home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuStatus
+	cd /home/lcy/robot_graduation/ros_motion_planning/build/yesense_imu && ../catkin_generated/env_cached.sh /usr/bin/python3 /opt/ros/noetic/share/genmsg/cmake/../../../lib/genmsg/genmsg_check_deps.py yesense_imu /home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuStatus
 
 _yesense_imu_generate_messages_check_deps_YesenseImuNavData: yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuNavData
 _yesense_imu_generate_messages_check_deps_YesenseImuNavData: yesense_imu/CMakeFiles/_yesense_imu_generate_messages_check_deps_YesenseImuNavData.dir/build.make
