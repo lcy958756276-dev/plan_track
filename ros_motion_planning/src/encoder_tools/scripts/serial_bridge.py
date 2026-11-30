@@ -47,6 +47,10 @@ class SerialBridge:
         self.wheel_radius = rospy.get_param("~wheel_radius", 0.1065)
         self.wheel_base   = rospy.get_param("~wheel_base", 0.45)
         self.cmd_timeout = rospy.get_param("~cmd_timeout", 0.3)
+        self.wheel_feedback_timeout = float(os.environ.get("SERIAL_WHEEL_FEEDBACK_TIMEOUT", "0"))
+        self.wheel_feedback_ticks = (None, None)
+        self.wheel_feedback_checks = [None, None]
+        self.wheel_feedback_fault = False
         self.linear_diagnostics = rospy.get_param("~linear_diagnostics", False)
         self.zero_repeat_period = rospy.get_param("~zero_repeat_period", 0.2)
         self.stop_burst_count = rospy.get_param("~stop_burst_count", 3)
@@ -253,7 +257,7 @@ class SerialBridge:
         # 零速可能来自安全检查、重规划或短暂旋转切换，不代表到达终点。
         # 终点锁存只能由显式 terminal_brake 流程触发，不再根据单次零速推断。
         cmd_str = self._write_wheel_command(v_left, v_right, repeat_stop=not self.last_sent_zero)
-        self.last_sent_zero = is_zero_cmd
+        self.last_sent_zero = is_zero_cmd or self.wheel_feedback_fault
         if self.last_sent_zero:
             self.last_zero_send_time = self.last_cmd_time
 
@@ -452,6 +456,7 @@ class SerialBridge:
                             return False
                         if not (self.ser and self.ser.is_open):
                             return False
+                        self._check_wheel_feedback(0.0, 0.0)
                         self._write_serial_bytes(packet)
         except (serial.SerialException, OSError) as e:
             rospy.logerr_throttle(3.0, f"[bridge] 串口超时停车写入失败: {e}")
@@ -461,10 +466,15 @@ class SerialBridge:
     def _write_wheel_command(self, v_left, v_right, brake_right=False,
                              brake_reason="停车前右轮反向刹车", repeat_stop=True):
         cmd_str = f"l:{v_left:.3f},r:{v_right:.3f}\r\n"
-        cmd_bytes = cmd_str.encode("utf-8")
         try:
             with self.write_lock:
                 if self.ser and self.ser.is_open:
+                    already_faulted = self.wheel_feedback_fault
+                    if self._check_wheel_feedback(v_left, v_right):
+                        cmd_str = "l:0.000,r:0.000\r\n"
+                        v_left = v_right = 0.0
+                        brake_right = False
+                        repeat_stop = not already_faulted
                     if repeat_stop and abs(v_left) < 1e-4 and abs(v_right) < 1e-4:
                         if self.stop_brake_enabled and brake_right:
                             self._send_right_brake(brake_reason)
@@ -479,12 +489,37 @@ class SerialBridge:
                             + ", ".join(repr(packet) for packet in STOP_PACKETS)
                         )
                     else:
-                        self._write_serial_bytes(cmd_bytes)
+                        self._write_serial_bytes(cmd_str.encode("utf-8"))
         except serial.SerialException as e:
             rospy.logerr_throttle(3.0, f"[bridge] 串口写入失败: {e}")
         except OSError as e:
             rospy.logerr_throttle(3.0, f"[bridge] 串口底层写入失败: {e}")
         return cmd_str
+
+    def _check_wheel_feedback(self, v_left, v_right):
+        """Called under write_lock so no positive command can bypass a latched fault."""
+        if self.wheel_feedback_timeout <= 0.0 or self.wheel_feedback_fault:
+            return self.wheel_feedback_fault
+
+        now = time.monotonic()
+        for index, (speed, ticks) in enumerate(zip((v_left, v_right), self.wheel_feedback_ticks)):
+            if abs(speed) < 0.05:
+                self.wheel_feedback_checks[index] = None
+                continue
+            check = self.wheel_feedback_checks[index]
+            if check is None or (ticks is not None and
+                                 (check[1] is None or abs(ticks - check[1]) >= 8)):
+                self.wheel_feedback_checks[index] = (now, ticks)
+                continue
+            if now - check[0] >= self.wheel_feedback_timeout:
+                self.wheel_feedback_fault = True
+                rospy.logerr(
+                    "[bridge] WHEEL_NO_RESPONSE: %s轮指令 %.3f m/s，%.1fs 内编码器未有效变化 "
+                    "(%s → %s)。已锁定停车，检查 MCU 和驱动器后重启串口桥。",
+                    "左" if index == 0 else "右", speed, now - check[0], check[1], ticks,
+                )
+                return True
+        return False
 
     def _write_serial_bytes(self, data):
         fd = self.ser.fileno()
@@ -612,6 +647,7 @@ class SerialBridge:
         # 更新 last 值
         self.last_ltick = ltick
         self.last_rtick = rtick
+        self.wheel_feedback_ticks = (ltick, rtick)
 
         # 发布
         msg = Int64MultiArray()

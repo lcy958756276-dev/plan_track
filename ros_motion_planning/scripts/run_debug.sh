@@ -240,7 +240,7 @@ echo "  /use_sim_time → false（编码器/里程计使用真实时钟）"
 
 # ── 5. 启动串口桥接（合并读 tick + 写速度到同一串口） ──
 echo "[5/8] 启动 serial_bridge.py (串口桥接：读编码器 + 写 cmd_vel)..."
-rosrun encoder_tools serial_bridge.py \
+SERIAL_WHEEL_FEEDBACK_TIMEOUT=1.0 rosrun encoder_tools serial_bridge.py \
     _wheel_base:="$DRIVE_WHEEL_BASE" _linear_diagnostics:=true \
     > "$LOG_DIR/serial_bridge.log" 2>&1 &
 PID_READ=$!
@@ -472,7 +472,7 @@ echo "  ✅ serial_bridge 合并了串口读写（读tick + 写cmd_vel）"
 echo "========================================"
 echo ""
 echo "  查看里程计日志:  tail -f $LOG_DIR/encoder_odom.log"
-echo "  查看编码器日志:  tail -f $LOG_DIR/read_uart.log"
+echo "  查看编码器日志:  tail -f $LOG_DIR/serial_bridge.log"
 echo ""
 echo "  在 RViz 中:"
 echo "    1. 点击上方工具栏的 \"2D Nav Goal\""
