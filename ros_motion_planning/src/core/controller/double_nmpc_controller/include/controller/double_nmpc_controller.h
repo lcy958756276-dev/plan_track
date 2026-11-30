@@ -152,6 +152,8 @@ private:
   void updateTrackingMargin(const TrackingPrediction& prediction,
                             const Control& correction, double clearance);
   Control rateLimit(const Control& desired) const;
+  double forwardTurnLimit(double speed, double angular_limit) const;
+  Control limitWheelSpeedTransition(const Control& command) const;
   bool findSafeReachableCommand(const geometry_msgs::PoseStamped& pose, const Control& rejected,
                                 double speed_cap, Control& replacement, int& tested) const;
   static double normalizeAngle(double angle);
@@ -201,6 +203,8 @@ private:
   int planner_horizon_steps_{6};
   int planner_brake_stages_{3};
   double max_linear_velocity_{0.40};
+  double min_forward_wheel_speed_{0.0};
+  double drive_wheel_base_{0.45};
   double path_cruise_speed_{0.0};
   double max_angular_velocity_{1.5};
   double max_linear_acceleration_{0.25};

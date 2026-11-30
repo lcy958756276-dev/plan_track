@@ -19,6 +19,12 @@
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOG_DIR="$WORKSPACE_DIR/log"
+DRIVE_WHEEL_BASE=0.45
+NMPC_MIN_FORWARD_WHEEL_SPEED="${NMPC_MIN_FORWARD_WHEEL_SPEED:-0.03}"
+if [[ ! "$NMPC_MIN_FORWARD_WHEEL_SPEED" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "NMPC_MIN_FORWARD_WHEEL_SPEED 必须是非负数，单位 m/s" >&2
+    exit 1
+fi
 NAV_SCAN_TOPIC=/scan_fixed
 NAV_SCAN_FRAME=gazebo_scan_capture
 NAV_SCAN_LOG=gazebo_sync.log
@@ -229,7 +235,7 @@ echo "  /use_sim_time → false（编码器/里程计使用真实时钟）"
 # ── 5. 启动串口桥接（合并读 tick + 写速度到同一串口） ──
 echo "[5/8] 启动 serial_bridge.py (串口桥接：读编码器 + 写 cmd_vel)..."
 rosrun encoder_tools serial_bridge.py \
-    _wheel_base:=0.45 _linear_diagnostics:=true \
+    _wheel_base:="$DRIVE_WHEEL_BASE" _linear_diagnostics:=true \
     > "$LOG_DIR/serial_bridge.log" 2>&1 &
 PID_READ=$!
 echo "  PID=$PID_READ → log/serial_bridge.log"
@@ -305,9 +311,12 @@ cat > "$MB_LAUNCH" << MBEOF
 
     <!-- 局部规划器：双层 NMPC -->
     <param name="base_local_planner" value="double_nmpc_controller/DoubleNMPCController"/>
+    <env name="DOUBLE_NMPC_FORWARD_WHEEL_LIMIT" value="1"/>
     <rosparam command="load"
       file="$WORKSPACE_DIR/src/core/controller/double_nmpc_controller/config/double_nmpc_high_speed.yaml"
       ns="DoubleNMPCController"/>
+    <param name="DoubleNMPCController/min_forward_wheel_speed" type="double" value="$NMPC_MIN_FORWARD_WHEEL_SPEED"/>
+    <param name="DoubleNMPCController/drive_wheel_base" type="double" value="$DRIVE_WHEEL_BASE"/>
     <!-- 控制器安全半径；车体完整 footprint 由 costmap 单独处理 -->
     <param name="DoubleNMPCController/robot_radius" value="0.30"/>
 

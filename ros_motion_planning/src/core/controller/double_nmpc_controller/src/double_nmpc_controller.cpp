@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <mutex>
 #include <utility>
@@ -76,6 +77,10 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   nh.param("max_lateral_acceleration", max_lateral_acceleration_,
            max_lateral_acceleration_);
   nh.param("min_curve_speed", min_curve_speed_, min_curve_speed_);
+  if (std::getenv("DOUBLE_NMPC_FORWARD_WHEEL_LIMIT")) {
+    nh.param("min_forward_wheel_speed", min_forward_wheel_speed_, min_forward_wheel_speed_);
+    nh.param("drive_wheel_base", drive_wheel_base_, drive_wheel_base_);
+  }
   nh.param("nominal_margin", nominal_margin_, nominal_margin_);
   nh.param("min_margin", min_margin_, min_margin_);
   nh.param("max_margin", max_margin_, max_margin_);
@@ -115,6 +120,8 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   terminal_approach_distance_ = std::max(goal_tolerance_, terminal_approach_distance_);
   terminal_max_linear_velocity_ = clamp(terminal_max_linear_velocity_, 0.01,
                                         max_linear_velocity_);
+  min_forward_wheel_speed_ = clamp(min_forward_wheel_speed_, 0.0, terminal_max_linear_velocity_);
+  drive_wheel_base_ = std::max(1e-3, drive_wheel_base_);
   path_cruise_speed_ = std::isfinite(path_cruise_speed_)
       ? clamp(path_cruise_speed_, 0.0, max_linear_velocity_) : 0.0;
   terminal_heading_threshold_ = clamp(terminal_heading_threshold_, 0.01, M_PI);
@@ -410,8 +417,10 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
       command = Control{0.0, terminal_w};
     } else {
       const double remaining = std::max(0.0, goal_distance - goal_tolerance_);
-      command = Control{std::min(terminal_max_linear_velocity_,
-                                  std::max(0.035, 0.65 * remaining)), terminal_w};
+      const double approach_v = std::min(terminal_max_linear_velocity_,
+          std::max({0.035, min_forward_wheel_speed_, 0.65 * remaining}));
+      const double approach_w_limit = forwardTurnLimit(approach_v, std::fabs(terminal_w));
+      command = Control{approach_v, clamp(terminal_w, -approach_w_limit, approach_w_limit)};
     }
     planner_command_ = command;
   } else {
@@ -422,7 +431,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
                         tracking_speed_cap, tracking_margin_, false, nullptr, nullptr,
                         tracking_turn_reference);
   }
-  Control bounded = rateLimit(command);
+  Control bounded = limitWheelSpeedTransition(rateLimit(command));
   const double rate_limited_w = bounded.w;
   const Control correction{bounded.v - planner_command_.v,
                            bounded.w - planner_command_.w};
@@ -814,13 +823,14 @@ DoubleNMPCController::Control DoubleNMPCController::chooseControl(
   double best_cost = std::numeric_limits<double>::infinity();
   Control best{0.0, 0.0};
   for (int i = 0; i < speed_samples; ++i) {
-    const double v = nominal_v * static_cast<double>(i) / (speed_samples - 1);
-    // There is no separate low navigation angular-speed ceiling.  The only
-    // angular-velocity bound is the platform maximum; at speed, the lateral
-    // acceleration model additionally keeps a candidate dynamically feasible.
-    const double candidate_w_limit = std::min(
+    if (i > 0 && nominal_v < min_forward_wheel_speed_) break;
+    const double sampled_v = nominal_v * static_cast<double>(i) / (speed_samples - 1);
+    const double v = i == 0 ? 0.0 : std::max(min_forward_wheel_speed_, sampled_v);
+    // Bound steering by lateral acceleration and the forward wheel-speed floor.
+    const double lateral_w_limit = std::min(
         max_angular_velocity_,
         std::max(0.0, max_lateral_acceleration_) / std::max(v, 0.05));
+    const double candidate_w_limit = forwardTurnLimit(v, lateral_w_limit);
     const double turn_radius = 0.65 * candidate_w_limit;
     const double turn_center_limit = candidate_w_limit - turn_radius;
     // Shift the long-layer grid as a whole so its samples remain distinct at
@@ -1414,7 +1424,8 @@ bool DoubleNMPCController::findSafeReachableCommand(
   for (int i = 0; i < speed_samples; ++i) {
     if (i > 0 && upper.v == lower.v) break;
     const double v = lower.v + (upper.v - lower.v) * i / (speed_samples - 1);
-    const double turn_limit = std::max(0.0, max_lateral_acceleration_) / std::max(v, 0.05);
+    const double lateral_w_limit = std::max(0.0, max_lateral_acceleration_) / std::max(v, 0.05);
+    const double turn_limit = forwardTurnLimit(v, lateral_w_limit);
     const double w_min = std::max(lower.w, -turn_limit);
     const double w_max = std::min(upper.w, turn_limit);
     if (w_min > w_max) continue;
@@ -1435,6 +1446,33 @@ bool DoubleNMPCController::findSafeReachableCommand(
     }
   }
   return std::isfinite(best_cost);
+}
+
+double DoubleNMPCController::forwardTurnLimit(double speed, double angular_limit) const {
+  if (min_forward_wheel_speed_ <= 0.0 || speed <= 0.0) return angular_limit;
+  // Below the wheel-speed floor, start or brake with both wheels at the same speed.
+  const double wheel_limit = (speed - min_forward_wheel_speed_) / (0.5 * drive_wheel_base_);
+  return std::min(angular_limit, std::max(0.0, wheel_limit));
+}
+
+DoubleNMPCController::Control DoubleNMPCController::limitWheelSpeedTransition(
+    const Control& command) const {
+  if (min_forward_wheel_speed_ <= 0.0 || command.v <= 0.0) return command;
+
+  Control limited = command;
+  double turn_limit = forwardTurnLimit(limited.v, max_angular_velocity_);
+  const double reachable_w = rateLimit({0.0, 0.0}).w;
+  if (std::fabs(reachable_w) > turn_limit) {
+    if (previous_command_.v <= 0.0) {
+      // Finish slowing the in-place turn before adding forward speed.
+      return Control{0.0, reachable_w};
+    }
+    // Reduce steering before reducing speed further, within the same slew limits.
+    limited.v = previous_command_.v;
+    turn_limit = forwardTurnLimit(limited.v, max_angular_velocity_);
+  }
+  limited.w = clamp(limited.w, -turn_limit, turn_limit);
+  return limited;
 }
 
 DoubleNMPCController::Control DoubleNMPCController::rateLimit(const Control& desired) const {
