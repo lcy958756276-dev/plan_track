@@ -78,7 +78,13 @@ for PACKAGE_PATH in path_planner/path_planner controller/double_nmpc_controller;
           -n "$(find "$PACKAGE_DIR/src" "$PACKAGE_DIR/include" -type f -newer "$PACKAGE_LIBRARY" -print -quit)" ||
           "$PACKAGE_DIR/CMakeLists.txt" -nt "$PACKAGE_LIBRARY" ]]; then
         echo "  检测到 $PACKAGE_NAME 源码更新，正在编译..."
-        if ! (cd "$WORKSPACE_DIR" && catkin_make --pkg "$PACKAGE_NAME") >> "$LOG_DIR/run.log" 2>&1; then
+        CMAKE_ARGS=()
+        # A previous single-package build can leave navigation targets out of CMake's cache.
+        if grep -q '^CATKIN_WHITELIST_PACKAGES:[^=]*=.' "$WORKSPACE_DIR/build/CMakeCache.txt" 2>/dev/null; then
+            CMAKE_ARGS=(--force-cmake -DCATKIN_WHITELIST_PACKAGES=)
+            echo "  CMake 缓存限制了构建包，重新生成工作空间构建规则..." | tee -a "$LOG_DIR/run.log"
+        fi
+        if ! (cd "$WORKSPACE_DIR" && catkin_make --pkg "$PACKAGE_NAME" "${CMAKE_ARGS[@]}") >> "$LOG_DIR/run.log" 2>&1; then
             echo "  $PACKAGE_NAME 编译失败，导航未启动。详见 log/run.log" | tee -a "$LOG_DIR/run.log"
             exit 1
         fi
