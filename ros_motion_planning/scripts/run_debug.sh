@@ -5,7 +5,7 @@
 # rostopic pub -1 /move_base_simple/goal geometry_msgs/PoseStamped '{header: {stamp: now, frame_id: map}, pose: {position: {x: -1.16943, y: 1.63119}, orientation: {z: -0.70710678, w: 0.70710678}}}'
 # 去程结束后再发回程（沿 +Y 返回启动位置）：
 # rostopic pub -1 /move_base_simple/goal geometry_msgs/PoseStamped '{header: {stamp: now, frame_id: map}, pose: {position: {x: -1.16943, y: 1.88119}, orientation: {z: 0.70710678, w: 0.70710678}}}'
-#
+#11
 # 启动所有的节点（含 Gazebo，但是 Gazebo 不发布 odom TF，由 encoder_odom.py 接管）
 # 输出写入 log/ 目录
 #
