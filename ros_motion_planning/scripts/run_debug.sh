@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOG_DIR="$WORKSPACE_DIR/log"
 DRIVE_WHEEL_BASE=0.45
-NMPC_MIN_FORWARD_WHEEL_SPEED="${NMPC_MIN_FORWARD_WHEEL_SPEED:-0.03}"
+NMPC_MIN_FORWARD_WHEEL_SPEED="${NMPC_MIN_FORWARD_WHEEL_SPEED:-0.0}"
 if [[ ! "$NMPC_MIN_FORWARD_WHEEL_SPEED" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "NMPC_MIN_FORWARD_WHEEL_SPEED 必须是非负数，单位 m/s" >&2
     exit 1
@@ -321,7 +321,7 @@ cat > "$MB_LAUNCH" << MBEOF
     <rosparam command="load"
       file="$WORKSPACE_DIR/src/core/controller/double_nmpc_controller/config/double_nmpc_high_speed.yaml"
       ns="DoubleNMPCController"/>
-    <param name="DoubleNMPCController/max_linear_velocity" type="double" value="0.47"/>
+    <param name="DoubleNMPCController/max_linear_velocity" type="double" value="0.45"/>
     <param name="DoubleNMPCController/min_forward_wheel_speed" type="double" value="$NMPC_MIN_FORWARD_WHEEL_SPEED"/>
     <param name="DoubleNMPCController/drive_wheel_base" type="double" value="$DRIVE_WHEEL_BASE"/>
     <!-- 控制器安全半径；车体完整 footprint 由 costmap 单独处理 -->
