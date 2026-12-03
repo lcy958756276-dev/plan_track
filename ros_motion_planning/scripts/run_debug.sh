@@ -321,6 +321,7 @@ cat > "$MB_LAUNCH" << MBEOF
     <rosparam command="load"
       file="$WORKSPACE_DIR/src/core/controller/double_nmpc_controller/config/double_nmpc_high_speed.yaml"
       ns="DoubleNMPCController"/>
+    <param name="DoubleNMPCController/max_linear_velocity" type="double" value="0.47"/>
     <param name="DoubleNMPCController/min_forward_wheel_speed" type="double" value="$NMPC_MIN_FORWARD_WHEEL_SPEED"/>
     <param name="DoubleNMPCController/drive_wheel_base" type="double" value="$DRIVE_WHEEL_BASE"/>
     <!-- 控制器安全半径；车体完整 footprint 由 costmap 单独处理 -->
