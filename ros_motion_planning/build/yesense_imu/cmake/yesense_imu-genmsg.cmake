@@ -49,7 +49,7 @@ add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg" NAME_WE)
 add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
-  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg" "yesense_imu/YesenseImuVelocity:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuUtcTime"
+  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg" "yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuVelocity"
 )
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg" NAME_WE)
@@ -59,7 +59,7 @@ add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg" NAME_WE)
 add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
-  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg" "yesense_imu/YesenseImuMasterGnssData:yesense_imu/YesenseImuSlaveGnssData:yesense_imu/YesenseImuVelocity:yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuLocation"
+  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg" "yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuSlaveGnssData:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuVelocity:yesense_imu/YesenseImuMasterGnssData"
 )
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg" NAME_WE)
@@ -69,22 +69,22 @@ add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg" NAME_WE)
 add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
-  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg" "yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuStatus:yesense_imu/YesenseImuUtcTime"
+  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg" "yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuStatus"
 )
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg" NAME_WE)
 add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
-  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg" "yesense_imu/YesenseImuEulerAngle:geometry_msgs/Vector3:geometry_msgs/Accel:yesense_imu/YesenseImuQuaternion"
+  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg" "geometry_msgs/Accel:yesense_imu/YesenseImuQuaternion:yesense_imu/YesenseImuEulerAngle:geometry_msgs/Vector3"
 )
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg" NAME_WE)
 add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
-  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg" "geometry_msgs/Vector3:yesense_imu/YesenseImuEulerAngle:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuQuaternion:geometry_msgs/Accel"
+  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg" "yesense_imu/YesenseImuEulerAngle:geometry_msgs/Vector3:yesense_imu/YesenseImuLocation:geometry_msgs/Accel:yesense_imu/YesenseImuQuaternion"
 )
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg" NAME_WE)
 add_custom_target(_yesense_imu_generate_messages_check_deps_${_filename}
-  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg" "yesense_imu/YesenseImuMasterGnssData:geometry_msgs/Vector3:yesense_imu/YesenseImuGnssData:yesense_imu/YesenseImuSlaveGnssData:yesense_imu/YesenseImuGpsData:yesense_imu/YesenseImuStatus:yesense_imu/YesenseImuEulerAngle:yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuVelocity:yesense_imu/YesenseImuQuaternion:geometry_msgs/Accel"
+  COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE} ${GENMSG_CHECK_DEPS_SCRIPT} "yesense_imu" "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg" "yesense_imu/YesenseImuStatus:yesense_imu/YesenseImuUtcTime:yesense_imu/YesenseImuSlaveGnssData:yesense_imu/YesenseImuEulerAngle:yesense_imu/YesenseImuGnssData:geometry_msgs/Vector3:yesense_imu/YesenseImuLocation:yesense_imu/YesenseImuGpsData:geometry_msgs/Accel:yesense_imu/YesenseImuVelocity:yesense_imu/YesenseImuQuaternion:yesense_imu/YesenseImuMasterGnssData"
 )
 
 get_filename_component(_filename "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuCmdResp.msg" NAME_WE)
@@ -137,7 +137,7 @@ _generate_msg_cpp(yesense_imu
 _generate_msg_cpp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg"
   ${CATKIN_DEVEL_PREFIX}/${gencpp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_cpp(yesense_imu
@@ -149,7 +149,7 @@ _generate_msg_cpp(yesense_imu
 _generate_msg_cpp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${gencpp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_cpp(yesense_imu
@@ -161,25 +161,25 @@ _generate_msg_cpp(yesense_imu
 _generate_msg_cpp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg"
   ${CATKIN_DEVEL_PREFIX}/${gencpp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_cpp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
+  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg"
   ${CATKIN_DEVEL_PREFIX}/${gencpp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_cpp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg"
   "${MSG_I_FLAGS}"
-  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
   ${CATKIN_DEVEL_PREFIX}/${gencpp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_cpp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${gencpp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_cpp(yesense_imu
@@ -282,7 +282,7 @@ _generate_msg_eus(yesense_imu
 _generate_msg_eus(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg"
   ${CATKIN_DEVEL_PREFIX}/${geneus_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_eus(yesense_imu
@@ -294,7 +294,7 @@ _generate_msg_eus(yesense_imu
 _generate_msg_eus(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${geneus_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_eus(yesense_imu
@@ -306,25 +306,25 @@ _generate_msg_eus(yesense_imu
 _generate_msg_eus(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg"
   ${CATKIN_DEVEL_PREFIX}/${geneus_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_eus(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
+  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg"
   ${CATKIN_DEVEL_PREFIX}/${geneus_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_eus(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg"
   "${MSG_I_FLAGS}"
-  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
   ${CATKIN_DEVEL_PREFIX}/${geneus_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_eus(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${geneus_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_eus(yesense_imu
@@ -427,7 +427,7 @@ _generate_msg_lisp(yesense_imu
 _generate_msg_lisp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg"
   ${CATKIN_DEVEL_PREFIX}/${genlisp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_lisp(yesense_imu
@@ -439,7 +439,7 @@ _generate_msg_lisp(yesense_imu
 _generate_msg_lisp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${genlisp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_lisp(yesense_imu
@@ -451,25 +451,25 @@ _generate_msg_lisp(yesense_imu
 _generate_msg_lisp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg"
   ${CATKIN_DEVEL_PREFIX}/${genlisp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_lisp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
+  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg"
   ${CATKIN_DEVEL_PREFIX}/${genlisp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_lisp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg"
   "${MSG_I_FLAGS}"
-  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
   ${CATKIN_DEVEL_PREFIX}/${genlisp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_lisp(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${genlisp_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_lisp(yesense_imu
@@ -572,7 +572,7 @@ _generate_msg_nodejs(yesense_imu
 _generate_msg_nodejs(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg"
   ${CATKIN_DEVEL_PREFIX}/${gennodejs_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_nodejs(yesense_imu
@@ -584,7 +584,7 @@ _generate_msg_nodejs(yesense_imu
 _generate_msg_nodejs(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${gennodejs_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_nodejs(yesense_imu
@@ -596,25 +596,25 @@ _generate_msg_nodejs(yesense_imu
 _generate_msg_nodejs(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg"
   ${CATKIN_DEVEL_PREFIX}/${gennodejs_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_nodejs(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
+  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg"
   ${CATKIN_DEVEL_PREFIX}/${gennodejs_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_nodejs(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg"
   "${MSG_I_FLAGS}"
-  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
   ${CATKIN_DEVEL_PREFIX}/${gennodejs_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_nodejs(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${gennodejs_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_nodejs(yesense_imu
@@ -717,7 +717,7 @@ _generate_msg_py(yesense_imu
 _generate_msg_py(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg"
   ${CATKIN_DEVEL_PREFIX}/${genpy_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_py(yesense_imu
@@ -729,7 +729,7 @@ _generate_msg_py(yesense_imu
 _generate_msg_py(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${genpy_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_py(yesense_imu
@@ -741,25 +741,25 @@ _generate_msg_py(yesense_imu
 _generate_msg_py(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuNavData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg"
   ${CATKIN_DEVEL_PREFIX}/${genpy_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_py(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuInertialData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
+  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg"
   ${CATKIN_DEVEL_PREFIX}/${genpy_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_py(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSensorData.msg"
   "${MSG_I_FLAGS}"
-  "/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg"
   ${CATKIN_DEVEL_PREFIX}/${genpy_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_py(yesense_imu
   "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuAllData.msg"
   "${MSG_I_FLAGS}"
-  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg"
+  "/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuStatus.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuUtcTime.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuSlaveGnssData.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuEulerAngle.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGnssData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Vector3.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuLocation.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuGpsData.msg;/opt/ros/noetic/share/geometry_msgs/cmake/../msg/Accel.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuVelocity.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuQuaternion.msg;/home/lcy/robot_graduation/ros_motion_planning/src/yesense_imu/msg/YesenseImuMasterGnssData.msg"
   ${CATKIN_DEVEL_PREFIX}/${genpy_INSTALL_DIR}/yesense_imu
 )
 _generate_msg_py(yesense_imu
