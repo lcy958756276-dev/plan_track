@@ -9,7 +9,7 @@
 # 启动所有的节点（含 Gazebo，但是 Gazebo 不发布 odom TF，由 encoder_odom.py 接管）
 # 输出写入 log/ 目录
 #
-# 与 main.sh 的关系:
+# 与 main.sh的关系:
 #   - main.sh: 原版 roslaunch（Gazebo 正常发布 odom TF，用于纯仿真）
 #   - run_debug.sh: 设置 /tmp/.use_encoder_odom 标志位，Gazebo 跳过 odom TF
 #   - stop_debug.sh: 清理此标志位
