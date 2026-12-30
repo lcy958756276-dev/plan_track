@@ -18,7 +18,7 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
 #include "controller/double_nmpc_controller.h"
-#include "controller/terminal_scale.h"
+#include "controller/terminal_prediction.h"
 
 PLUGINLIB_EXPORT_CLASS(rmp::controller::DoubleNMPCController, nav_core::BaseLocalPlanner)
 
@@ -345,6 +345,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
           search.max_speed_w_min, search.max_speed_w_max, search.max_speed_motion_safe_count);
       cached_long_plan_ = plan_at(planner_lookahead);
     }
+    cached_long_plan_.start_velocity = current;
     cached_long_plan_.id = next_long_plan_id_++;
     ROS_INFO("[NMPC_LONG_SPEED] id=%llu path_s=%.3f speed_mode=%s heading_source=%s "
              "steering_error_rad=%.3f speed_heading_error_rad=%.3f applied_cap_mps=%.3f "
@@ -564,7 +565,8 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
 
   // Monitor only the accepted output, including a successful fallback.
   if (!terminal_approach) {
-    logTerminalExit(now, {robot_pose.pose.position.x, robot_pose.pose.position.y, robot_yaw}, bounded);
+    logTerminalExit(now, {robot_pose.pose.position.x, robot_pose.pose.position.y, robot_yaw},
+                    current, bounded);
   } else {
     terminal_outside_ = false;
   }
@@ -1346,45 +1348,39 @@ double DoubleNMPCController::filterClearance(
 }
 
 void DoubleNMPCController::logTerminalExit(const ros::Time& now, RolloutPose pose,
-                                            const Control& command) {
+                                           const Control& measured, const Control& command) {
   const auto& plan = cached_long_plan_;
   const double age = (now - plan.created_at).toSec();
   const double horizon = tracking_horizon_steps_ * control_period_;
-  const double target = age + horizon;
-  if (!plan.full_valid || age < 0.0 || !(horizon > 0.0) || !(planner_period_ > 0.0) ||
-      !(target <= planner_horizon_steps_ * planner_period_) || !(terminal_alpha_ > 0.0)) {
+  if (!plan.full_valid || plan.stages.empty() || age < 0.0 || tracking_horizon_steps_ < 1 ||
+      !(control_period_ > 0.0) || !(planner_period_ > 0.0) ||
+      !(age + horizon <= planner_horizon_steps_ * planner_period_) || !(terminal_alpha_ > 0.0)) {
     terminal_outside_ = false;
     return;
   }
 
-  // Match evaluateTrackingPrediction and sample the long plan at the same
-  // absolute time. A cached plan can be partway through its first stage.
-  for (int i = 0; i < tracking_horizon_steps_; ++i) {
-    advanceRolloutPose(pose, command, control_period_);
+  // Monitor only. Use the existing held command and the cached long plan.
+  // Both predictions start with measured velocities at their own timestamps.
+  const auto& start = plan.start_pose;
+  v5::State ref{start.x, start.y, start.yaw, plan.start_velocity.v, plan.start_velocity.w};
+  double remaining = age + horizon;
+  for (const auto& stage : plan.stages) {
+    if (remaining <= 1e-10) break;
+    const double duration = std::min(remaining, planner_period_);
+    ref = v5::propagate(ref, {stage.control.v, stage.control.w}, duration);
+    remaining -= duration;
   }
-  const auto index = static_cast<std::size_t>(std::ceil(target / planner_period_) - 1);
-  if (index >= plan.stages.size()) return;
-  const auto& reference = plan.stages[index].control;
-  RolloutPose ref = index == 0 ? plan.start_pose : plan.stages[index - 1].predicted_pose;
-  const int count = safetySubsteps(planner_period_);
-  const double dt = planner_period_ / count;
-  double remaining = target - index * planner_period_;
-  for (int i = 0; i < count && remaining > 0.0; ++i) {
-    advanceRolloutPose(ref, reference, std::min(dt, remaining));
-    remaining -= dt;
-  }
-  const double dx = pose.x - ref.x, dy = pose.y - ref.y;
-  const double c = std::cos(ref.yaw), s = std::sin(ref.yaw);
-  const double eta = terminalEta(c * dx + s * dy, -s * dx + c * dy,
-                                 normalizeAngle(pose.yaw - ref.yaw),
-                                 command.v - reference.v, command.w - reference.w,
-                                 terminal_alpha_);
-  if (eta > 1.0 && !terminal_outside_) {
-    ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f",
+  const v5::State actual{pose.x, pose.y, pose.yaw, measured.v, measured.w};
+  const auto predicted = v5::propagate(actual, {command.v, command.w}, horizon);
+  const double eta = v5::eta(predicted, ref, terminal_alpha_);
+  const bool outside = eta > v5::acceptanceLimit;
+  if (outside && !terminal_outside_) {
+    ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f "
+             "limit=%.3f model=v5_lag",
              now.toSec(), now.toSec() + horizon, static_cast<unsigned long long>(plan.id),
-             eta, terminal_alpha_);
+             eta, terminal_alpha_, v5::acceptanceLimit);
   }
-  terminal_outside_ = eta > 1.0;
+  terminal_outside_ = outside;
 }
 
 void DoubleNMPCController::updateTrackingMargin(const TrackingPrediction& prediction,

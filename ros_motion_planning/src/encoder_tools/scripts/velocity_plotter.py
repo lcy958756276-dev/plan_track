@@ -17,6 +17,7 @@ from datetime import datetime
 from itertools import count, groupby, zip_longest
 from statistics import median
 from threading import Lock
+from time import monotonic
 
 import rospy
 from geometry_msgs.msg import PoseStamped, Twist
@@ -81,18 +82,16 @@ class VelocityPlotter:
         with self.goal_lock:
             if self.start_time is not None:
                 return
-            stamp = msg.header.stamp
-            self.start_time = stamp.to_sec() if stamp and stamp.to_sec() > 0.0 else rospy.Time.now().to_sec()
-        rospy.loginfo("velocity_plotter: recording from first goal at %.6f", self.start_time)
+            # Goal and odometry headers can use different epochs (sim vs wall).
+            # Timestamp every topic on receipt using one clock immune to ROS resets.
+            self.start_time = monotonic()
+        rospy.loginfo("velocity_plotter: recording from first goal using monotonic receipt time")
 
     def odom_cb(self, msg):
         start_time = self.start_time
         if start_time is None:
             return
-        stamp = msg.header.stamp
-        now = stamp.to_sec() if stamp and stamp.to_sec() > 0.0 else rospy.Time.now().to_sec()
-        if now < start_time:
-            return
+        now = monotonic()
 
         vx = msg.twist.twist.linear.x
         vy = msg.twist.twist.linear.y
@@ -101,25 +100,25 @@ class VelocityPlotter:
         self.rows.append((now - start_time, linear_speed, angular_speed))
 
     def command_cb(self, msg):
-        now = rospy.Time.now().to_sec()
+        now = monotonic()
         self.command_events.append((now, msg.linear.x, msg.angular.z))
 
     def risk_cb(self, msg):
-        self.risk_events.append((rospy.Time.now().to_sec(), msg.data))
+        self.risk_events.append((monotonic(), msg.data))
 
     def boundary_cb(self, msg):
-        self.boundary_events.append((rospy.Time.now().to_sec(), msg.data))
+        self.boundary_events.append((monotonic(), msg.data))
 
     def clearance_cb(self, msg):
-        self.clearance_events.append((rospy.Time.now().to_sec(), msg.data))
+        self.clearance_events.append((monotonic(), msg.data))
 
     def footprint_clearance_cb(self, msg):
-        self.footprint_clearance_events.append((rospy.Time.now().to_sec(), msg.data))
+        self.footprint_clearance_events.append((monotonic(), msg.data))
 
     def tracking_errors_cb(self, msg):
         if len(msg.data) == 2:
             lateral_error, heading_error = msg.data
-            self.tracking_error_events.append((rospy.Time.now().to_sec(),
+            self.tracking_error_events.append((monotonic(),
                                                (lateral_error, math.degrees(heading_error))))
 
     def _held_samples(self, events, missing=float("nan")):
@@ -137,7 +136,7 @@ class VelocityPlotter:
         return samples
 
     def _comparison_rows(self):
-        """Align zero-order-held /cmd_vel samples to each /odom timestamp."""
+        """Align held /cmd_vel samples to each /odom receipt time."""
         events = sorted(self.command_events, key=lambda event: event[0])
         event_index = 0
         command_linear = 0.0
@@ -404,7 +403,7 @@ class VelocityPlotter:
                                        linewidth=1.3, label="tracking error")
         heading_line, = heading_axis.plot(times, heading_error_smoothed, color="#ff7f0e",
                                           linewidth=1.3, linestyle="--", label="heading error")
-        axes[5].set_xlabel("time (s)")
+        axes[5].set_xlabel("Time since first goal (s)")
         axes[5].set_ylabel("tracking error (m)", color=tracking_line.get_color())
         heading_axis.set_ylabel("heading error (deg)", color=heading_line.get_color())
         axes[5].grid(True, alpha=0.3)

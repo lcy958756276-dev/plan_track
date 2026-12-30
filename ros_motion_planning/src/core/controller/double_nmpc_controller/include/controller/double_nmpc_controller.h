@@ -104,6 +104,7 @@ private:
     std::uint64_t id{0};
     ros::Time created_at;
     RolloutPose start_pose{};
+    Control start_velocity{};
     double margin{0.0};
     bool motion_valid{false};
     bool brake_valid{false};
@@ -150,7 +151,8 @@ private:
                                    double step_period) const;
   double filterClearance(double measured, ClearanceFilterState& state,
                          bool* rejected_upward_jump = nullptr);
-  void logTerminalExit(const ros::Time& now, RolloutPose pose, const Control& command);
+  void logTerminalExit(const ros::Time& now, RolloutPose pose, const Control& measured,
+                       const Control& command);
   void updateTrackingMargin(const TrackingPrediction& prediction,
                             const Control& correction, double clearance);
   Control rateLimit(const Control& desired) const;
