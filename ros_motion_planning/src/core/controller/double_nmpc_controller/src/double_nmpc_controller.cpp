@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 #include <utility>
 
 #include <costmap_2d/cost_values.h>
@@ -17,6 +18,7 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
 #include "controller/double_nmpc_controller.h"
+#include "controller/terminal_scale.h"
 
 PLUGINLIB_EXPORT_CLASS(rmp::controller::DoubleNMPCController, nav_core::BaseLocalPlanner)
 
@@ -81,9 +83,21 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
     nh.param("min_forward_wheel_speed", min_forward_wheel_speed_, min_forward_wheel_speed_);
     nh.param("drive_wheel_base", drive_wheel_base_, drive_wheel_base_);
   }
-  nh.param("nominal_margin", nominal_margin_, nominal_margin_);
-  nh.param("min_margin", min_margin_, min_margin_);
-  nh.param("max_margin", max_margin_, max_margin_);
+  nh.param("dynamic_speed_and_margin", dynamic_speed_and_margin_, true);
+  double tightening_m = 0.02;
+  if (nh.hasParam("constraint_tightening_m")) {
+    if (!nh.getParam("constraint_tightening_m", tightening_m)) {
+      throw std::invalid_argument("Expected numeric constraint_tightening_m");
+    }
+  } else {
+    nh.param("nominal_margin", tightening_m, tightening_m);  // Legacy YAML
+  }
+  if (!std::isfinite(tightening_m) || tightening_m <= 0.0) {
+    throw std::invalid_argument("Expected positive constraint_tightening_m");
+  }
+  const auto scale = makeTerminalScale(tightening_m, dynamic_speed_and_margin_);
+  min_margin_ = nominal_margin_ = scale.base_margin_m;
+  max_margin_ = scale.max_margin_m;
   nh.param("obstacle_relevance_distance", obstacle_relevance_distance_,
            obstacle_relevance_distance_);
   nh.param("clearance_jump_threshold", clearance_jump_threshold_,
@@ -109,7 +123,6 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   nh.param("margin_rise_per_cycle", margin_rise_per_cycle_, margin_rise_per_cycle_);
   nh.param("margin_fall_per_cycle", margin_fall_per_cycle_, margin_fall_per_cycle_);
 
-  min_margin_ = std::max(0.0, min_margin_);
   planner_update_period_ = std::max(1e-3, planner_update_period_);
   planner_horizon_steps_ = std::max(1, planner_horizon_steps_);
   if (planner_brake_stages_ != 3) {
@@ -137,10 +150,15 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   clearance_jump_threshold_ = std::max(0.0, clearance_jump_threshold_);
   clearance_jump_confirm_cycles_ = std::max(1, clearance_jump_confirm_cycles_);
   turn_relax_floor_ = clamp(turn_relax_floor_, 0.0, 1.0);
-  nominal_margin_ = clamp(nominal_margin_, min_margin_, max_margin_);
-  max_margin_ = std::max(nominal_margin_, max_margin_);
   tracking_margin_ = nominal_margin_;
   planner_margin_snapshot_ = nominal_margin_;
+  terminal_alpha_pub_ = nh.advertise<std_msgs::Float64>("terminal_alpha", 1, true);
+  std_msgs::Float64 alpha_message;
+  terminal_alpha_ = scale.alpha;
+  alpha_message.data = terminal_alpha_;
+  terminal_alpha_pub_.publish(alpha_message);
+  ROS_INFO("[NMPC_SCALE] dynamic=%d d_m=%.5f alpha=%.8f max_margin_m=%.5f",
+           dynamic_speed_and_margin_, tightening_m, scale.alpha, max_margin_);
   risk_pub_ = nh.advertise<std_msgs::Float64>("tracking_risk", 1);
   tracking_margin_pub_ = nh.advertise<std_msgs::Float64>("tracking_margin", 1);
   margin_pub_ = nh.advertise<std_msgs::Float64>("dynamic_safe_margin", 1);
@@ -197,6 +215,7 @@ bool DoubleNMPCController::setPlan(const std::vector<geometry_msgs::PoseStamped>
   predicted_clearance_filter_ = ClearanceFilterState{};
   planner_command_ = Control{};
   cached_long_plan_ = LongPlan{};
+  terminal_outside_ = false;
   next_long_plan_id_ = 1;
   previous_command_ = Control{};
   timing_window_start_ = ros::WallTime(0);
@@ -390,7 +409,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
       tracker_reference.pose.position.y - robot_pose.pose.position.y,
       tracker_reference.pose.position.x - robot_pose.pose.position.x);
   const double heading_error = normalizeAngle(target_heading - tf2::getYaw(robot_pose.pose.orientation));
-  const double tracking_speed_scale = clamp(1.0 - std::fabs(heading_error) / 1.2, 0.15, 1.0);
+  const double tracking_speed_scale = headingSpeedScale(dynamic_speed_and_margin_, heading_error);
 
   // The tracking optimizer may refine steering, but cannot exceed the low-rate plan's
   // speed. This prevents a short-horizon tracker from re-accelerating before a bend.
@@ -543,6 +562,12 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     return false;
   }
 
+  // Monitor only the accepted output, including a successful fallback.
+  if (!terminal_approach) {
+    logTerminalExit(now, {robot_pose.pose.position.x, robot_pose.pose.position.y, robot_yaw}, bounded);
+  } else {
+    terminal_outside_ = false;
+  }
   cmd_vel.linear.x = bounded.v;
   cmd_vel.angular.z = bounded.w;
   previous_command_ = bounded;
@@ -806,7 +831,7 @@ DoubleNMPCController::Control DoubleNMPCController::chooseControl(
   const double speed_heading_error = speed_projection && speed_projection->has_tangent
       ? normalizeAngle(tf2::getYaw(speed_projection->pose.pose.orientation) - yaw)
       : heading_error;
-  const double heading_speed_scale = clamp(1.0 - std::fabs(speed_heading_error) / 1.2, 0.15, 1.0);
+  const double heading_speed_scale = headingSpeedScale(dynamic_speed_and_margin_, speed_heading_error);
   const double nominal_v = std::max(0.0, speed_cap) * heading_speed_scale;
   ControlSearchStats search;
   search.steering_error_rad = heading_error;
@@ -952,6 +977,7 @@ DoubleNMPCController::LongPlan DoubleNMPCController::buildLongPlan(
 
   RolloutPose predicted_pose{pose.pose.position.x, pose.pose.position.y,
                              tf2::getYaw(pose.pose.orientation)};
+  plan.start_pose = predicted_pose;
   for (int stage = 0; stage < planner_horizon_steps_; ++stage) {
     if (!appendCertifiedStage(plan, predicted_pose, first_control, margin)) {
       plan.first_invalid_stage = stage;
@@ -1319,6 +1345,48 @@ double DoubleNMPCController::filterClearance(
   return state.value;
 }
 
+void DoubleNMPCController::logTerminalExit(const ros::Time& now, RolloutPose pose,
+                                            const Control& command) {
+  const auto& plan = cached_long_plan_;
+  const double age = (now - plan.created_at).toSec();
+  const double horizon = tracking_horizon_steps_ * control_period_;
+  const double target = age + horizon;
+  if (!plan.full_valid || age < 0.0 || !(horizon > 0.0) || !(planner_period_ > 0.0) ||
+      !(target <= planner_horizon_steps_ * planner_period_) || !(terminal_alpha_ > 0.0)) {
+    terminal_outside_ = false;
+    return;
+  }
+
+  // Match evaluateTrackingPrediction and sample the long plan at the same
+  // absolute time. A cached plan can be partway through its first stage.
+  for (int i = 0; i < tracking_horizon_steps_; ++i) {
+    advanceRolloutPose(pose, command, control_period_);
+  }
+  const auto index = static_cast<std::size_t>(std::ceil(target / planner_period_) - 1);
+  if (index >= plan.stages.size()) return;
+  const auto& reference = plan.stages[index].control;
+  RolloutPose ref = index == 0 ? plan.start_pose : plan.stages[index - 1].predicted_pose;
+  const int count = safetySubsteps(planner_period_);
+  const double dt = planner_period_ / count;
+  double remaining = target - index * planner_period_;
+  for (int i = 0; i < count && remaining > 0.0; ++i) {
+    advanceRolloutPose(ref, reference, std::min(dt, remaining));
+    remaining -= dt;
+  }
+  const double dx = pose.x - ref.x, dy = pose.y - ref.y;
+  const double c = std::cos(ref.yaw), s = std::sin(ref.yaw);
+  const double eta = terminalEta(c * dx + s * dy, -s * dx + c * dy,
+                                 normalizeAngle(pose.yaw - ref.yaw),
+                                 command.v - reference.v, command.w - reference.w,
+                                 terminal_alpha_);
+  if (eta > 1.0 && !terminal_outside_) {
+    ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f",
+             now.toSec(), now.toSec() + horizon, static_cast<unsigned long long>(plan.id),
+             eta, terminal_alpha_);
+  }
+  terminal_outside_ = eta > 1.0;
+}
+
 void DoubleNMPCController::updateTrackingMargin(const TrackingPrediction& prediction,
                                                  const Control& correction,
                                                  double clearance) {
@@ -1373,7 +1441,7 @@ void DoubleNMPCController::updateTrackingMargin(const TrackingPrediction& predic
   const double joint_pressure = std::max({turn_risk, input_risk, body_pressure});
 
   // Larger clearance margins matter only around obstacles. In open space they stay at
-  // nominal/relaxed values, preserving the user's requested 0.05 m absolute lower bound.
+  // nominal/relaxed values. Fixed mode has identical lower and upper bounds.
   const double relevance = clamp((obstacle_relevance_distance_ - clearance) /
                                      std::max(obstacle_relevance_distance_ - robot_radius_, 1e-3),
                                  0.0, 1.0);

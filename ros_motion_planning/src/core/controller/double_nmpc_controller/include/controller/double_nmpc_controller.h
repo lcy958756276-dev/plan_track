@@ -103,6 +103,7 @@ private:
   struct LongPlan {
     std::uint64_t id{0};
     ros::Time created_at;
+    RolloutPose start_pose{};
     double margin{0.0};
     bool motion_valid{false};
     bool brake_valid{false};
@@ -149,6 +150,7 @@ private:
                                    double step_period) const;
   double filterClearance(double measured, ClearanceFilterState& state,
                          bool* rejected_upward_jump = nullptr);
+  void logTerminalExit(const ros::Time& now, RolloutPose pose, const Control& command);
   void updateTrackingMargin(const TrackingPrediction& prediction,
                             const Control& correction, double clearance);
   Control rateLimit(const Control& desired) const;
@@ -219,6 +221,9 @@ private:
   double tracker_lookahead_{0.45};
   double max_lateral_acceleration_{0.35};
   double min_curve_speed_{0.08};
+  double terminal_alpha_{0.0};
+  bool terminal_outside_{false};
+  bool dynamic_speed_and_margin_{true};
   double nominal_margin_{0.06};
   double min_margin_{0.05};
   double max_margin_{0.10};
@@ -246,6 +251,7 @@ private:
   ros::Publisher risk_pub_;
   ros::Publisher tracking_margin_pub_;
   ros::Publisher margin_pub_;
+  ros::Publisher terminal_alpha_pub_;
   ros::Publisher clearance_pub_;
   ros::Publisher footprint_clearance_pub_;
   ros::Publisher tracking_errors_pub_;
