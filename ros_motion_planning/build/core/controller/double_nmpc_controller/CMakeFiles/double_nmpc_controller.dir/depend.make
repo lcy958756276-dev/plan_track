@@ -13,6 +13,7 @@ core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /home/lcy/robot_graduation/ros_motion_planning/src/core/common/include/common/util/log.h
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /home/lcy/robot_graduation/ros_motion_planning/src/core/controller/controller/include/controller/controller.h
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /home/lcy/robot_graduation/ros_motion_planning/src/core/controller/double_nmpc_controller/include/controller/double_nmpc_controller.h
+core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /home/lcy/robot_graduation/ros_motion_planning/src/core/controller/double_nmpc_controller/include/controller/terminal_scale.h
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /home/lcy/robot_graduation/ros_motion_planning/src/core/controller/double_nmpc_controller/src/double_nmpc_controller.cpp
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /opt/ros/noetic/include/base_local_planner/odometry_helper_ros.h
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o: /opt/ros/noetic/include/class_loader/class_loader.hpp
