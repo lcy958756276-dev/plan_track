@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <memory>
+#include <chrono>
 #include <stdexcept>
 #include <utility>
 
@@ -24,6 +26,15 @@ PLUGINLIB_EXPORT_CLASS(rmp::controller::DoubleNMPCController, nav_core::BaseLoca
 namespace rmp::controller {
 
 namespace {
+// Scoped to a worker. The move_base callback always checks the live grid.
+thread_local costmap_2d::Costmap2D* worker_grid = nullptr;
+struct GridScope {
+  explicit GridScope(costmap_2d::Costmap2D* grid) { worker_grid = grid; }
+  ~GridScope() { worker_grid = nullptr; }
+};
+template<class T> bool ready(std::future<T>& job) {
+  return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
 constexpr double kBodyHalfLength = 0.30;
 constexpr double kBodyHalfWidth = 0.15;
 
@@ -54,7 +65,6 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   nh.param("control_period", control_period_, control_period_);
   nh.param("command_period", command_period_, command_period_);
   nh.param("planner_period", planner_period_, planner_period_);
-  nh.param("planner_update_period", planner_update_period_, planner_update_period_);
   nh.param("tracking_horizon_steps", tracking_horizon_steps_, tracking_horizon_steps_);
   nh.param("planner_horizon_steps", planner_horizon_steps_, planner_horizon_steps_);
   nh.param("planner_brake_stages", planner_brake_stages_, planner_brake_stages_);
@@ -126,8 +136,9 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
       !(planner_period_ > 0.0) || !(command_period_ > 0.0)) {
     throw std::invalid_argument("TMPC requires 3 x 0.16 s and positive planner/command periods");
   }
-  planner_update_period_ = std::max(1e-3, planner_update_period_);
-  planner_horizon_steps_ = std::max(1, planner_horizon_steps_);
+  if (!(std::abs(planner_period_ - 3*v5::step) < 1e-9) || command_period_ >= control_period_)
+    throw std::invalid_argument("Pipeline requires 0.48/0.16 s and faster command publication");
+  if (planner_horizon_steps_ < 2) throw std::invalid_argument("RMPC needs overlapping and free stages");
   if (planner_brake_stages_ != 3) {
     ROS_WARN("DoubleNMPC uses a fixed three-stage brake tail; ignoring planner_brake_stages=%d",
              planner_brake_stages_);
@@ -170,8 +181,8 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   tracking_errors_pub_ = nh.advertise<std_msgs::Float64MultiArray>("tracking_errors", 1);
   int major, minor, patch;
   nlopt_version(&major, &minor, &patch);
-  ROS_INFO("[NMPC_SOLVER] NLopt=%d.%d.%d algorithm=COBYLA long_vars=%d short_vars=6",
-           major, minor, patch, 2*planner_horizon_steps_);
+  ROS_INFO("[NMPC_SOLVER] NLopt=%d.%d.%d algorithm=COBYLA pipeline=3:1 startup_vars=%d long_vars=%d short_vars=6",
+           major, minor, patch, 2*planner_horizon_steps_, 2*(planner_horizon_steps_-1));
   initialized_ = true;
 
   ROS_INFO_STREAM("DoubleNMPCController initialized: prediction=" << control_period_
@@ -180,7 +191,7 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
                   << planner_period_ << "s x " << planner_horizon_steps_
                   << " (" << planner_period_ * planner_horizon_steps_
                   << "s motion + " << planner_period_ * planner_brake_stages_
-                  << "s brake certification, updated every " << planner_update_period_
+                  << "s brake certification, updated every " << planner_period_
                   << "s), max_angular_velocity=" << max_angular_velocity_
                   << "rad/s, margin=[" << min_margin_ << ", "
                   << max_margin_ << "] m. Set ~" << name
@@ -199,6 +210,8 @@ bool DoubleNMPCController::setPlan(const std::vector<geometry_msgs::PoseStamped>
     ROS_WARN("DoubleNMPCController received an empty plan");
     return false;
   }
+  resetPipeline();
+  drainWorkers();
   global_plan_ = plan;
   global_plan_length_ = 0.0;
   for (std::size_t i = 1; i < global_plan_.size(); ++i) {
@@ -208,7 +221,6 @@ bool DoubleNMPCController::setPlan(const std::vector<geometry_msgs::PoseStamped>
   }
   buildPathSpeedProfile();
   path_progress_ = 0.0;
-  last_planner_update_ = ros::Time(0);
   goal_reached_ = false;
   tracking_risk_ = 0.0;
   tracking_margin_ = nominal_margin_;
@@ -239,18 +251,174 @@ bool DoubleNMPCController::isGoalReached() {
   return initialized_ && goal_reached_;
 }
 
+DoubleNMPCController::~DoubleNMPCController() { drainWorkers(); }
+
+void DoubleNMPCController::drainWorkers() {
+  // Workers read immutable path data. Join before replacing it or unloading.
+  if (planning_.valid()) planning_.wait();
+  if (tracking_job_.valid()) tracking_job_.wait();
+  planning_ = {};
+  tracking_job_ = {};
+}
+
+void DoubleNMPCController::resetPipeline() {
+  running_ = false;
+  active_ = {};
+  cached_long_plan_ = {};
+  previous_command_ = {};
+  planner_command_ = {};
+}
+
+bool DoubleNMPCController::pipelineStep(double now, const geometry_msgs::PoseStamped& pose,
+    const v5::State& actual, double cap, double scale, double lookahead, double recovery,
+    double& planner_ms) {
+  if (!running_) {
+    // Discard stale jobs without blocking move_base after a stop.
+    if ((planning_.valid() && !ready(planning_)) ||
+        (tracking_job_.valid() && !ready(tracking_job_))) return true;
+    drainWorkers();
+    epoch_ = now;
+    next_tick_ = 0;
+    running_ = true;
+  }
+  const int k = next_tick_;
+  const double due = epoch_ + k*v5::step;
+  if (now < last_tick_time_ && k != 0) return false;
+  last_tick_time_ = now;
+  if (now + 1e-6 < due) return true;
+  if (now >= due + v5::step) {
+    ROS_WARN("[NMPC_PIPELINE] skipped tick %d", k);
+    return false;
+  }
+  ++next_tick_;
+  if (k == 1 || k == 2) return true;
+
+  // At tick 4 and later, publish the previous tracking solve, never the
+  // result being computed for the next slot. Tick 3 starts the first TMPC.
+  if (k >= 4) {
+    if (!ready(tracking_job_)) {
+      ROS_WARN("[NMPC_PIPELINE] TMPC deadline missed tick=%d", k);
+      return false;
+    }
+    active_ = tracking_job_.get();
+    const auto& sol = active_.solution;
+    if (active_.finished > due + 1e-6 || !sol.valid) {
+      if (std::isfinite(sol.terminal_eta) && sol.terminal_eta > v5::acceptanceLimit &&
+          !terminal_outside_) {
+        ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f",
+                 now, due + 3*v5::step, static_cast<unsigned long long>(active_.id),
+                 sol.terminal_eta, terminal_alpha_);
+        terminal_outside_ = true;
+      }
+      ROS_WARN("[TMPC_REJECT] tick=%d late=%d ms=%.2f eta=%.8f status=%d", k,
+               active_.finished > due + 1e-6, active_.elapsed_ms, sol.terminal_eta, sol.solver_status);
+      return false;
+    }
+    terminal_outside_ = false;
+    ROS_INFO("[NMPC_PIPELINE] TMPC tick=%d due=%.6f lag_ms=%.2f solve_ms=%.2f id=%llu age=%.2f eta=%.6f status=%d",
+             k, due, (now-due)*1000, active_.elapsed_ms, static_cast<unsigned long long>(active_.id),
+             active_.age, sol.terminal_eta, sol.solver_status);
+  }
+  if (k && k % 3 == 0) {
+    if (!ready(planning_)) {
+      ROS_WARN("[NMPC_PIPELINE] RMPC deadline missed tick=%d", k);
+      return false;
+    }
+    auto result = planning_.get();
+    cached_long_plan_ = std::move(result.plan);
+    const auto& p = cached_long_plan_;
+    planner_ms = result.elapsed_ms;
+    planner_margin_snapshot_ = p.margin;
+    ROS_INFO("[NMPC_LONG_SPEED] id=%llu valid_from=%.6f mode=%s status=%d evaluations=%d full_valid=%d ms=%.2f",
+             static_cast<unsigned long long>(p.id), p.created_at.toSec(),
+             result.retry ? "fallback" : "profile", p.solver_status, p.evaluations, p.full_valid, planner_ms);
+    if (result.finished > due + 1e-6 || !p.full_valid || p.stages.empty()) {
+      ROS_WARN("[NMPC_LONG_REJECT] tick=%d late=%d stage=%d reason=%s", k,
+               result.finished > due + 1e-6, p.first_invalid_stage, p.failure.reason);
+      return false;
+    }
+  }
+
+  auto* live = costmap_ros_->getCostmap();
+  if (!live) return false;
+  std::shared_ptr<costmap_2d::Costmap2D> grid;
+  {
+    std::lock_guard<costmap_2d::Costmap2D::mutex_t> lock(*live->getMutex());
+    grid = std::make_shared<costmap_2d::Costmap2D>(*live);
+  }
+  const double margin = tracking_margin_;
+  const double next = due + v5::step;
+  if (k % 3 == 0) {
+    // The first plan starts after both layers prime. Subsequent plans join
+    // the previous nominal trajectory at its first stage boundary.
+    const ros::Time valid_from(next + planner_period_);
+    v5::State start = v5::propagate(actual, {}, valid_from.toSec()-now);
+    Control prior{}, overlap{};
+    if (k) {
+      const auto& p = cached_long_plan_;
+      prior = p.stages.front().control;
+      // Eq. (20b): preserve the entire overlapping interval, including input.
+      overlap = p.stages.at(1).control;
+      start = v5::propagate({p.start_pose.x,p.start_pose.y,p.start_pose.yaw,
+                             p.start_velocity.v,p.start_velocity.w}, {prior.v,prior.w}, planner_period_);
+    }
+    auto origin = pose;
+    origin.pose.position.x = start.x;
+    origin.pose.position.y = start.y;
+    origin.pose.orientation = tf2::toMsg(tf2::Quaternion(0,0,std::sin(start.yaw/2),std::cos(start.yaw/2)));
+    const double progress = path_progress_;
+    const auto id = next_long_plan_id_++;
+    planning_ = std::async(std::launch::async, [=] {
+      GridScope scope(grid.get());
+      const auto begin = ros::WallTime::now();
+      const auto projection = projectOntoPath(origin, std::max(0.0, progress-0.05));
+      double arc = projection.arc_length;
+      for (int i = 0; i < 2*planner_horizon_steps_; ++i)
+        arc += std::min(cap, pathSpeedAt(arc).speed_cap_mps)*0.5*planner_period_;
+      const double distance = arc - projection.arc_length;
+      const double target = distance <= lookahead ? distance : lookahead + recovery*(distance-lookahead);
+      auto solve = [&](bool retry) {
+        return solvePlanner(origin, {start.v,start.w}, projection, cap, retry ? lookahead : target,
+                            margin, valid_from, retry, prior, k ? &overlap : nullptr);
+      };
+      auto plan = solve(false);
+      const bool retry = !plan.full_valid;
+      if (retry) plan = solve(true);
+      plan.id = id;
+      return PlannerResult{std::move(plan), ros::Time::now().toSec(),
+                           (ros::WallTime::now()-begin).toSec()*1000, retry};
+    });
+  }
+  if (k >= 3) {
+    const auto held = active_.solution.u.front();
+    const auto predicted = v5::propagate(actual, held, next-now);
+    const auto plan = cached_long_plan_;
+    const double age = (k%3)*v5::step;
+    const Control reference = plan.stages.front().control;
+    const double speed = scale*std::min(cap,reference.v);
+    tracking_job_ = std::async(std::launch::async, [=] {
+      GridScope scope(grid.get());
+      const auto begin = ros::WallTime::now();
+      auto sol = solveTracking(plan, age, predicted, speed, margin, {held.v,held.w});
+      return TrackerResult{sol, reference, plan.id, age, ros::Time::now().toSec(),
+                           (ros::WallTime::now()-begin).toSec()*1000};
+    });
+  }
+  return true;
+}
+
 bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel) {
   const ros::WallTime cycle_started = ros::WallTime::now();
   cmd_vel = geometry_msgs::Twist();
   if (!initialized_ || global_plan_.empty() || costmap_ros_ == nullptr || tf_ == nullptr) {
     ROS_ERROR_THROTTLE(1.0, "DoubleNMPCController is not ready to compute commands");
-    return false;
+    resetPipeline(); return false;
   }
 
   geometry_msgs::PoseStamped robot_pose;
   if (!costmap_ros_->getRobotPose(robot_pose)) {
     ROS_WARN_THROTTLE(1.0, "DoubleNMPCController cannot obtain robot pose");
-    return false;
+    resetPipeline(); return false;
   }
   if (robot_pose.header.frame_id != config_.map_frame()) {
     try {
@@ -258,7 +426,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     } catch (const tf2::TransformException& exception) {
       ROS_WARN_THROTTLE(1.0, "DoubleNMPCController pose transform failed: %s",
                         exception.what());
-      return false;
+      resetPipeline(); return false;
     }
   }
 
@@ -272,6 +440,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   // final pose orientation is not a task requirement, so never command an
   // in-place rotation after the vehicle has arrived.
   if (goal_distance <= goal_tolerance_) {
+    resetPipeline();
     goal_reached_ = true;
     previous_command_ = Control{};
     return true;
@@ -295,7 +464,6 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
       : clamp(std::sqrt(std::max(0.01, max_lateral_acceleration_) /
                          std::fabs(path_curvature)),
               min_curve_speed_, max_linear_velocity_);
-  const bool use_speed_profile = !path_speed_profile_.empty();
   const PathSpeed path_speed = pathSpeedAt(path_progress_);
   const double path_speed_cap = std::min(curve_speed_limit, path_speed.speed_cap_mps);
 
@@ -303,15 +471,13 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   const double robot_yaw = tf2::getYaw(robot_pose.pose.orientation);
   if (!std::isfinite(current.v) || !std::isfinite(current.w) || !std::isfinite(robot_yaw)) {
     ROS_WARN_THROTTLE(1.0, "[TMPC_REJECT] invalid measured velocity or heading");
-    return false;
+    resetPipeline(); return false;
   }
   const v5::State actual{robot_pose.pose.position.x, robot_pose.pose.position.y,
                          robot_yaw, current.v, current.w};
   const double measured_clearance = obstacleClearance(robot_pose.pose.position.x,
                                                        robot_pose.pose.position.y);
-  bool clearance_jump_rejected = false;
-  const double clearance = filterClearance(measured_clearance, clearance_filter_,
-                                           &clearance_jump_rejected);
+  const double clearance = filterClearance(measured_clearance, clearance_filter_);
   const auto tracker_reference = poseAtPathArcLength(path_progress_ + tracker_lookahead);
   const double target_heading = std::atan2(
       tracker_reference.pose.position.y - robot_pose.pose.position.y,
@@ -323,102 +489,30 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     return tracking_speed_scale * std::min(path_speed_cap, planned_v);
   };
   double planner_elapsed_ms = 0.0;
-  if (!terminal_approach && !clearance_jump_rejected && (last_planner_update_.isZero() ||
-      (now - last_planner_update_).toSec() + 1e-9 >= planner_update_period_)) {
-    planner_margin_snapshot_ = tracking_margin_;
-    const ros::WallTime planner_started = ros::WallTime::now();
-    double used_lookahead = planner_lookahead;
-    const auto plan_at = [&](double lookahead, bool conservative) {
-      used_lookahead = lookahead;
-      return solvePlanner(robot_pose, current, path_projection, path_speed_cap,
-                          lookahead, planner_margin_snapshot_, now, conservative);
-    };
-    const char* profile_mode = use_speed_profile ? "profile" : "disabled";
-    double reference_distance = planner_lookahead;
-    if (use_speed_profile) {
-      // Integrate permitted path progress over the same time as the long
-      // rollout, retaining the shorter reference when recovering alignment.
-      double arc = path_progress_;
-      const double subperiod = 0.5 * planner_period_;
-      for (int i = 0; i < 2 * planner_horizon_steps_; ++i) {
-        arc += std::min(path_speed_cap, pathSpeedAt(arc).speed_cap_mps) * subperiod;
+  if (terminal_approach) {
+    if (running_) resetPipeline();
+  } else {
+    try {
+      if (!pipelineStep(now.toSec(), robot_pose, actual, path_speed_cap, tracking_speed_scale,
+                        planner_lookahead, recovery_scale, planner_elapsed_ms)) {
+        resetPipeline();
+        return false;
       }
-      const double profile_distance = arc - path_progress_;
-      reference_distance = profile_distance <= planner_lookahead ? profile_distance :
-          planner_lookahead + recovery_scale * (profile_distance - planner_lookahead);
+    } catch (const std::exception& e) {
+      ROS_WARN("[NMPC_PIPELINE] worker error: %s", e.what());
+      resetPipeline();
+      return false;
     }
-    cached_long_plan_ = plan_at(reference_distance, false);
-    if (!cached_long_plan_.full_valid ||
-        !solveTracking(cached_long_plan_, 0.0, actual,
-                       trackingCap(cached_long_plan_.stages.front().control.v),
-                       planner_margin_snapshot_).valid) {
-      // Re-solve the entire horizon from a conservative seed and a tighter
-      // first transition. Never replace a certified sequence with a held input.
-      profile_mode = "fallback";
-      cached_long_plan_ = plan_at(planner_lookahead, true);
+    if (!active_.solution.valid) {
+      // Keep checking the live grid even while priming at zero.
+      if (poseIsSafe(actual.x, actual.y, actual.yaw, tracking_margin_)) return true;
+      resetPipeline();
+      return false;
     }
-    cached_long_plan_.id = next_long_plan_id_++;
-    ROS_INFO("[NMPC_LONG_SPEED] id=%llu path_s=%.3f mode=%s solver=COBYLA status=%d "
-             "variables=%d evaluations=%d cap=%.3f full_valid=%d",
-             static_cast<unsigned long long>(cached_long_plan_.id), path_progress_, profile_mode,
-             cached_long_plan_.solver_status, 2*planner_horizon_steps_,
-             cached_long_plan_.evaluations, path_speed_cap, cached_long_plan_.full_valid);
-    if (cached_long_plan_.full_valid) {
-      planner_command_ = cached_long_plan_.stages.front().control;
-      for (int i = 0; i < planner_horizon_steps_; ++i) {
-        const auto& u = cached_long_plan_.stages[i].control;
-        ROS_DEBUG("[RMPC_STAGE] id=%llu stage=%d v=%.5f w=%.5f",
-                  static_cast<unsigned long long>(cached_long_plan_.id), i, u.v, u.w);
-      }
-      const auto& motion_end = cached_long_plan_.stages[planner_horizon_steps_ - 1].predicted_pose;
-      const auto& brake_end = cached_long_plan_.stages.back().predicted_pose;
-      ROS_INFO("DoubleNMPC long plan: id=%llu full=1 move=%d brake=%d min_clearance=%.3f "
-               "u_first=(%.3f,%.3f) u_brake=[(%.3f,%.3f),(%.3f,%.3f),(%.3f,%.3f)] "
-               "motion_end=(%.3f,%.3f,%.3frad) brake_end=(%.3f,%.3f,%.3frad) "
-               "speed_mode=%s lookahead_m=%.3f profile_cap_mps=%.3f local_cap_mps=%.3f "
-               "applied_cap_mps=%.3f limit=%s limit_s=%.3f path_s=%.3f",
-               static_cast<unsigned long long>(cached_long_plan_.id), planner_horizon_steps_, planner_brake_stages_,
-               cached_long_plan_.minimum_clearance, planner_command_.v, planner_command_.w,
-               cached_long_plan_.stages[planner_horizon_steps_].control.v,
-               cached_long_plan_.stages[planner_horizon_steps_].control.w,
-               cached_long_plan_.stages[planner_horizon_steps_ + 1].control.v,
-               cached_long_plan_.stages[planner_horizon_steps_ + 1].control.w,
-               cached_long_plan_.stages[planner_horizon_steps_ + 2].control.v,
-               cached_long_plan_.stages[planner_horizon_steps_ + 2].control.w,
-               motion_end.x, motion_end.y, motion_end.yaw, brake_end.x, brake_end.y, brake_end.yaw,
-               profile_mode, used_lookahead, path_speed.speed_cap_mps, path_speed.local_cap_mps,
-               path_speed_cap, curve_speed_limit < path_speed.speed_cap_mps ? "live_curvature" : path_speed.source,
-               curve_speed_limit < path_speed.speed_cap_mps ? path_progress_ : path_speed.limiting_arc_m,
-               path_progress_);
-    } else {
-      planner_command_ = Control{};
-      ROS_WARN("DoubleNMPC long plan: id=%llu full=0 motion=%d brake=%d first_invalid_stage=%d "
-               "min_clearance=%.3f selected_safe=%d prediction_s=%.3f "
-               "speed_mode=%s lookahead_m=%.3f applied_cap_mps=%.3f; holding zero long-layer command",
-               static_cast<unsigned long long>(cached_long_plan_.id),
-               cached_long_plan_.motion_valid, cached_long_plan_.brake_valid,
-               cached_long_plan_.first_invalid_stage, cached_long_plan_.minimum_clearance,
-               cached_long_plan_.motion_valid, cached_long_plan_.failure.prediction_s,
-               profile_mode, used_lookahead, path_speed_cap);
-      const auto& hit = cached_long_plan_.failure;
-      ROS_WARN_THROTTLE(0.5,
-          "[NMPC_LONG_REJECT] t=%.6f frame=%s id=%llu phase=%s stage=%d prediction_s=%.3f "
-          "selected_safe=%d reason=%s hit_pose=(%.3f,%.3f,%.3frad) hit_command=(%.3f,%.3f) margin_m=%.3f "
-          "sample=(%.3f,%.3f) cell=(%d,%d) cell_world=(%.3f,%.3f) cost=%d",
-          now.toSec(), robot_pose.header.frame_id.c_str(),
-          static_cast<unsigned long long>(cached_long_plan_.id),
-          cached_long_plan_.motion_valid ? "brake" : "motion", cached_long_plan_.first_invalid_stage,
-          hit.prediction_s, cached_long_plan_.motion_valid, hit.reason, hit.x, hit.y, hit.yaw, hit.control.v, hit.control.w,
-          cached_long_plan_.margin, hit.sample_x, hit.sample_y, hit.mx, hit.my,
-          hit.cell_x, hit.cell_y, hit.cost);
-    }
-    planner_elapsed_ms = (ros::WallTime::now() - planner_started).toSec() * 1000.0;
-    last_planner_update_ = now;
+    planner_command_ = active_.reference;
   }
-  // The tracking optimizer may refine steering, but cannot exceed the low-rate plan's
-  // speed. This prevents a short-horizon tracker from re-accelerating before a bend.
   const double tracking_speed_cap = trackingCap(planner_command_.v);
-  const double long_plan_age = (now - cached_long_plan_.created_at).toSec();
+  const double long_plan_age = active_.age;
   v5::Solution tracking;
   Control command;
   if (terminal_approach) {
@@ -439,22 +533,12 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     }
     planner_command_ = command;
   } else {
-    tracking = solveTracking(cached_long_plan_, long_plan_age, actual,
-                             tracking_speed_cap, tracking_margin_);
-    if (!tracking.valid) {
-      if (std::isfinite(tracking.terminal_eta) && tracking.terminal_eta > v5::acceptanceLimit &&
-          !terminal_outside_) {
-        ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f",
-                 now.toSec(), now.toSec() + 3*v5::step,
-                 static_cast<unsigned long long>(cached_long_plan_.id),
-                 tracking.terminal_eta, terminal_alpha_);
-        terminal_outside_ = true;
-      }
-      ROS_WARN_THROTTLE(0.5, "[TMPC_REJECT] no admissible sequence, age=%.4f eta=%.8f status=%d",
-                        long_plan_age, tracking.terminal_eta, tracking.solver_status);
-      previous_command_ = Control{};
-      last_planner_update_ = ros::Time(0);
-      return false;  // cmd_vel was zeroed at entry
+    tracking = active_.solution;
+    // Re-anchor collision checks to live odometry on every publication.
+    auto state = actual;
+    for (std::size_t i = 0; i < tracking.u.size(); ++i) {
+      state = v5::propagate(state, tracking.u[i], v5::step);
+      tracking.states[i] = state;
     }
     command = {tracking.u[0].v, tracking.u[0].w};
   }
@@ -509,7 +593,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   if (!terminal_approach && output_safe) {
     ROS_INFO_THROTTLE(0.5, "[TMPC_ACCEPT] t=%.6f long_id=%llu age=%.4f eta=%.8f "
                       "u0=(%.4f,%.4f) u1=(%.4f,%.4f) u2=(%.4f,%.4f) status=%d",
-                      now.toSec(), static_cast<unsigned long long>(cached_long_plan_.id),
+                      now.toSec(), static_cast<unsigned long long>(active_.id),
                       long_plan_age, tracking.terminal_eta, tracking.u[0].v, tracking.u[0].w,
                       tracking.u[1].v, tracking.u[1].w, tracking.u[2].v, tracking.u[2].w, tracking.solver_status);
   }
@@ -526,7 +610,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
         "long_turn_reference_used=%d long_w_radps=%.3f sample_body_m=(%.3f,%.3f) "
         "neighbor_costs_y_asc=[%d,%d,%d/%d,%d,%d/%d,%d,%d]",
         ros::Time::now().toSec(), robot_pose.header.frame_id.c_str(),
-        static_cast<unsigned long long>(cached_long_plan_.id), terminal_approach,
+        static_cast<unsigned long long>(active_.id), terminal_approach,
         failure.reason, failure.prediction_s, failure.x, failure.y, failure.yaw,
         failure.sample_x, failure.sample_y, failure.mx, failure.my,
         failure.cell_x, failure.cell_y, failure.cost, tracking_margin_,
@@ -550,7 +634,7 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
         tracking_margin_, nominal_margin_, clearance, predicted_clearance,
         tracking_horizon_steps_, control_period_);
     previous_command_ = Control{};
-    last_planner_update_ = ros::Time(0);
+    resetPipeline();
     return false;
   }
 
@@ -802,10 +886,10 @@ double DoubleNMPCController::pathCurvatureAhead(
 DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
     const geometry_msgs::PoseStamped& pose, const Control& current,
     const PathProjection& projection, double speed_cap, double lookahead,
-    double margin, const ros::Time& now, bool conservative) const {
+    double margin, const ros::Time& now, bool conservative, Control prior, const Control* fixed) const {
   const double yaw = tf2::getYaw(pose.pose.orientation);
   const auto& pos = pose.pose.position;
-  const auto ahead = poseAtPathArcLength(path_progress_ + lookahead);
+  const auto ahead = poseAtPathArcLength(projection.arc_length + lookahead);
   const double bearing = normalizeAngle(std::atan2(ahead.pose.position.y-pos.y,
                                                    ahead.pose.position.x-pos.x) - yaw);
   const double heading = projection.has_tangent ?
@@ -814,8 +898,8 @@ DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
   const double dt = planner_period_;
   std::vector<geometry_msgs::PoseStamped> targets;
   std::vector<double> seed, steps, caps;
-  double arc = path_progress_, last_yaw = yaw;
-  double seed_v = previous_command_.v;
+  double arc = projection.arc_length, last_yaw = yaw;
+  double seed_v = prior.v;
   for (int i = 0; i < planner_horizon_steps_; ++i) {
     const double cap = std::min(cruise, pathSpeedAt(arc).speed_cap_mps);
     caps.push_back(cap);
@@ -823,7 +907,12 @@ DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
     targets.push_back(poseAtPathArcLength(arc));
     const double target_yaw = tf2::getYaw(targets.back().pose.orientation);
     const double turn = normalizeAngle(target_yaw-last_yaw) / dt;
-    const double interval = i == 0 ? (conservative ? command_period_ : v5::step) : dt;
+    if (fixed && i == 0) {
+      seed_v = fixed->v;
+      last_yaw = target_yaw;
+      continue;
+    }
+    const double interval = conservative && i == (fixed ? 1 : 0) ? command_period_ : v5::step;
     seed_v = clamp(conservative ? 0.0 : cap, std::max(0.0,seed_v-max_linear_deceleration_*interval),
                    seed_v + max_linear_acceleration_*interval);
     seed.push_back(seed_v);
@@ -857,23 +946,29 @@ DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
       x = v5::propagate(x, {u.v,u.w}, dt);
     }
   };
-  const int status = nlp::minimize(seed, steps, 100, 0.012, [&](const double* z) {
+  const int status = nlp::minimize(seed, steps, 350, 0.180, [&](const double* z) {
     ++evaluated;
-    Control prev = previous_command_;
+    Control prev = prior;
     double cost = 0;
     v5::State x{pos.x, pos.y, yaw, current.v, current.w};
     for (std::size_t i = 0; i < motion.size(); ++i) {
-      const double period = i == 0 ? (conservative ? command_period_ : v5::step) : dt;
+      if (fixed && i == 0) {
+        prev = motion.front() = *fixed;
+        x = v5::propagate(x, {prev.v,prev.w}, dt);
+        continue;
+      }
+      const auto index = 2*(i - (fixed ? 1 : 0));
+      // Each new nominal input must be reachable in one tracker interval.
+      const double period = conservative && index == 0 ? command_period_ : v5::step;
       const double lo = std::max(0.0, prev.v - max_linear_deceleration_*period);
       const double hi = std::max(lo, std::min(caps[i], prev.v + max_linear_acceleration_*period));
-      const double v = clamp(z[2*i], lo, hi);
+      const double v = clamp(z[index], lo, hi);
       double turn = forwardTurnLimit(v, std::min(max_angular_velocity_,
           max_lateral_acceleration_ / std::max(v, 0.05)));
-      if (i == 0) turn = forwardTurnLimit(rateLimit({v,0}).v, turn);
       const double dw = max_angular_acceleration_*period;
       const double wlo = std::max(-turn, prev.w-dw), whi = std::min(turn, prev.w+dw);
       if (wlo > whi) return nlp::Value{1e6, wlo-whi};
-      const double w = clamp(z[2*i+1], wlo, whi);
+      const double w = clamp(z[index+1], wlo, whi);
       motion[i] = {v,w};
       x = v5::propagate(x, {v,w}, dt);
       const auto& r = targets[i].pose;
@@ -1000,7 +1095,7 @@ bool DoubleNMPCController::rolloutIsSafe(double x, double y, double yaw,
     for (int substep = 0; substep < substeps; ++substep) {
       if (!poseIsSafe(pose.x, pose.y, pose.yaw, margin, failure)) {
         if (failure) failure->prediction_s = (step * substeps + substep) * subperiod;
-        ROS_WARN_THROTTLE(
+        if (!worker_grid) ROS_WARN_THROTTLE(
             0.25,
             "[DOUBLE_NMPC_DIAG] rollout rejected: step=%d/%d substep=%d/%d "
             "t=%.3fs pose=(%.3f,%.3f,%.1fdeg) command=(v=%.3f,w=%.3f) margin=%.3f",
@@ -1015,7 +1110,7 @@ bool DoubleNMPCController::rolloutIsSafe(double x, double y, double yaw,
   const bool final_pose_safe = poseIsSafe(pose.x, pose.y, pose.yaw, margin, failure);
   if (!final_pose_safe) {
     if (failure) failure->prediction_s = steps * step_period;
-    ROS_WARN_THROTTLE(
+    if (!worker_grid) ROS_WARN_THROTTLE(
         0.25,
         "[DOUBLE_NMPC_DIAG] rollout rejected at final pose: t=%.3fs "
         "pose=(%.3f,%.3f,%.1fdeg) command=(v=%.3f,w=%.3f) margin=%.3f",
@@ -1035,7 +1130,7 @@ bool DoubleNMPCController::poseIsSafe(double x, double y, double yaw, double mar
     failure->sample_x = sample_x;
     failure->sample_y = sample_y;
   };
-  auto* costmap = costmap_ros_->getCostmap();
+  auto* costmap = worker_grid ? worker_grid : costmap_ros_->getCostmap();
   if (costmap == nullptr) {
     record_failure("no_costmap", x, y);
     return false;
@@ -1051,7 +1146,7 @@ bool DoubleNMPCController::poseIsSafe(double x, double y, double yaw, double mar
   const double sample_step = 0.5 * resolution;
   const double cos_yaw = std::cos(yaw);
   const double sin_yaw = std::sin(yaw);
-  ROS_INFO_ONCE(
+  if (!worker_grid) ROS_INFO_ONCE(
       "DoubleNMPC footprint safety check enabled: body=0.600x0.300m "
       "margin=runtime sample_step=%.3fm robot_radius_param=%.3fm",
       sample_step, robot_radius_);
@@ -1070,7 +1165,7 @@ bool DoubleNMPCController::poseIsSafe(double x, double y, double yaw, double mar
           failure->sample_body_x = local_x;
           failure->sample_body_y = local_y;
         }
-        ROS_WARN_THROTTLE(
+        if (!worker_grid) ROS_WARN_THROTTLE(
             0.25,
             "DoubleNMPC footprint unsafe: reason=out_of_map center=(%.3f,%.3f) "
             "yaw=%.3f local=(%.3f,%.3f) world=(%.3f,%.3f) "
@@ -1109,7 +1204,7 @@ bool DoubleNMPCController::poseIsSafe(double x, double y, double yaw, double mar
             }
           }
         }
-        ROS_WARN_THROTTLE(
+        if (!worker_grid) ROS_WARN_THROTTLE(
             0.25,
             "DoubleNMPC footprint unsafe: reason=%s center=(%.3f,%.3f) "
             "yaw=%.3f local=(%.3f,%.3f) world=(%.3f,%.3f) "
@@ -1128,7 +1223,7 @@ bool DoubleNMPCController::poseIsSafe(double x, double y, double yaw, double mar
 }
 
 double DoubleNMPCController::obstacleClearance(double x, double y) const {
-  auto* costmap = costmap_ros_->getCostmap();
+  auto* costmap = worker_grid ? worker_grid : costmap_ros_->getCostmap();
   if (costmap == nullptr) {
     return 0.0;
   }
@@ -1172,7 +1267,7 @@ double DoubleNMPCController::obstacleClearance(double x, double y) const {
 }
 
 double DoubleNMPCController::footprintClearance(double x, double y, double yaw) const {
-  auto* costmap = costmap_ros_->getCostmap();
+  auto* costmap = worker_grid ? worker_grid : costmap_ros_->getCostmap();
   if (!costmap) {
     return std::numeric_limits<double>::quiet_NaN();
   }
@@ -1310,7 +1405,7 @@ double DoubleNMPCController::filterClearance(
 
 v5::Solution DoubleNMPCController::solveTracking(
     const LongPlan& plan, double age, const v5::State& actual,
-    double speed_cap, double margin) const {
+    double speed_cap, double margin, Control prior) const {
   if (!plan.full_valid || plan.stages.empty() || !(age >= 0.0) ||
       age + 3*v5::step > planner_horizon_steps_ * planner_period_ + 1e-10 ||
       !(terminal_alpha_ > 0.0)) return {};
@@ -1333,10 +1428,9 @@ v5::Solution DoubleNMPCController::solveTracking(
       ref[i].input.w += fraction * (ref[i+1].input.w - ref[i].input.w);
     }
   }
-  // Only the first command is sent this cycle. Enforce its actual 20 Hz
-  // transition here, then use the 0.16 s prediction grid for the other inputs.
+  // A command is held for one tracker interval.
   const auto project = [&](std::size_t i, v5::Input prev, v5::Input& u) {
-    const double dt = i == 0 ? command_period_ : v5::step;
+    const double dt = v5::step;
     const double dv_up = std::min(0.22, max_linear_acceleration_ * dt);
     const double dv_down = std::min(0.22, max_linear_deceleration_ * dt);
     const double dw = std::min(0.50, max_angular_acceleration_ * dt);
@@ -1356,7 +1450,7 @@ v5::Solution DoubleNMPCController::solveTracking(
     u.w = clamp(u.w, wlo, whi);
     return std::isfinite(u.v) && std::isfinite(u.w);
   };
-  const v5::Input last{previous_command_.v, previous_command_.w};
+  const v5::Input last{prior.v, prior.w};
   // Check the best solution first to avoid costmap scans on every iterate.
   const auto safe = [&](const v5::Solution& s) { return sequenceIsSafe(actual, s, margin); };
   auto best = v5::solve(actual, ref, terminal_alpha_, last, project,

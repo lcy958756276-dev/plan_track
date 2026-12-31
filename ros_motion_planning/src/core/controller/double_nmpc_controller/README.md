@@ -14,27 +14,39 @@ catkin_make --force-cmake --pkg double_nmpc_controller
 source devel/setup.bash
 ```
 
-Both layers use NLopt COBYLA. Check `[NMPC_SOLVER]` at startup. The default
-long problem has 12 variables and the short problem has 6. The per-call
-limits are 100 evaluations and 12 ms for planning or 5 ms for tracking.
-A cycle can include retries and costmap checks. These limits do not guarantee
-a 50 ms cycle. Measure timing on the target. Status 5 and 6 indicate evaluation
-and time limits respectively. Only a checked feasible iterate may be used
-after either limit or roundoff termination. Hard solver errors reject the plan.
+Both layers use NLopt COBYLA. Check `[NMPC_SOLVER]` at startup. Status 5
+and 6 indicate evaluation and time limits. A checked feasible iterate may
+still be accepted after either limit or roundoff termination.
 
-The planner refreshes every 0.10 s. It optimizes six independent pairs of
-linear and angular commands, with a duration of 0.48 s each. Inputs are
-projected onto the drive limits. A three-stage braking tail starts from the
-last optimized command. The collision constraint checks both the kinematic
-and nominal lag trajectories. A conservative retry solves the entire horizon
-again. See `[NMPC_LONG_SPEED]` for status and `[RMPC_STAGE]` at debug level
-for each motion input.
+### Pipeline timing
 
-The tracker runs at the command frequency (20 Hz by default). It optimizes
-three pairs of linear and angular commands with a terminal inequality
-over 3 x 0.16 s. Only the first pair is issued. Its rate limits use the actual
-command period. The other two pairs use the prediction interval. The terminal
-reference is sampled at the plan age plus 0.48 s. Both nominal trajectories
+The schedule follows [Fig. 6 and Eq. (20b)](https://arxiv.org/html/2406.11506v2).
+All times below are relative to activation of a new path.
+
+- At 0 s RMPC starts a plan for 0.64 s. It must deliver by 0.48 s.
+- At 0.48 s TMPC starts a solution for 0.64 s. RMPC concurrently starts
+  the plan for 1.12 s. Startup holds zero until the first tracking result.
+- At 0.64 s the first tracking command becomes due. Every 0.16 s TMPC
+  predicts from odometry under the held command to the next scheduled
+  activation and optimizes three inputs over 0.48 s. The reference ages
+  at activation cycle through 0, 0.16 and 0.32 s.
+- RMPC repeats every 0.48 s. Six motion stages and three certified braking
+  stages span 4.32 s. After startup the previous second motion stage is
+  fixed as the new first stage, leaving five free control pairs.
+
+The 20 Hz move_base callback applies due results on the first available
+tick (normally 0¨C50 ms late), with no cumulative schedule drift. Workers
+use map snapshots. The callback checks the sequence against live odometry
+and the live map on each publication. A missed deadline, rejected solve or
+unsafe output returns false with zero twist and resets the pipeline. A new
+path drains old jobs before replacing path data. Check `[NMPC_PIPELINE]`
+for dispatch lag, solve times, plan IDs, and tracking status.
+
+RMPC allows 350 evaluations or 180 ms per attempt. TMPC allows 250 or
+40 ms. Each may retry once within its respective deadline. These limits
+reserve time for worker scheduling and validation. Verify timing on hardware.
+
+The terminal reference is sampled at plan age plus 0.48 s. Both nominal trajectories
 use the V5 midpoint model with linear and angular time constants 0.70 s and
 0.62 s. These constants come from the MATLAB nominal model and require
 hardware validation. The long planner retains its kinematic safety rollout.

@@ -7,6 +7,7 @@ find_library(NLOPT_LIBRARY NAMES nlopt)
 if(NOT NLOPT_INCLUDE_DIR OR NOT NLOPT_LIBRARY)
   message(FATAL_ERROR "NLopt C library missing. Install libnlopt-dev and rerun catkin_make --force-cmake")
 endif()
+find_package(Threads REQUIRED)
 find_package(catkin REQUIRED COMPONENTS
   costmap_2d
   geometry_msgs
@@ -38,6 +39,7 @@ add_library(${PROJECT_NAME}
 
 target_link_libraries(${PROJECT_NAME}
   ${NLOPT_LIBRARY}
+  ${CMAKE_THREAD_LIBS_INIT}
   ${catkin_LIBRARIES}
 )
 

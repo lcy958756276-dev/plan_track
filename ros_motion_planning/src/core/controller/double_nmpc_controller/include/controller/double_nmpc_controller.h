@@ -2,6 +2,7 @@
 #define RMP_CONTROLLER_DOUBLE_NMPC_CONTROLLER_H_
 
 #include <array>
+#include <future>
 #include <cstdint>
 #include <vector>
 #include <ros/ros.h>
@@ -20,7 +21,7 @@ public:
   DoubleNMPCController();
   DoubleNMPCController(std::string name, tf2_ros::Buffer* tf,
                        costmap_2d::Costmap2DROS* costmap_ros);
-  ~DoubleNMPCController() override = default;
+  ~DoubleNMPCController() override;
 
   void initialize(std::string name, tf2_ros::Buffer* tf,
                   costmap_2d::Costmap2DROS* costmap_ros) override;
@@ -111,7 +112,7 @@ private:
   geometry_msgs::PoseStamped poseAtPathArcLength(double arc_length) const;
   LongPlan solvePlanner(const geometry_msgs::PoseStamped& pose, const Control& current,
                         const PathProjection& projection, double speed_cap, double lookahead,
-                        double margin, const ros::Time& now, bool conservative) const;
+                        double margin, const ros::Time& now, bool conservative, Control prior, const Control* fixed) const;
   LongPlan buildLongPlan(const geometry_msgs::PoseStamped& pose,
                          const std::vector<Control>& motion, double margin,
                          const ros::Time& created_at, bool measure) const;
@@ -134,7 +135,7 @@ private:
   double filterClearance(double measured, ClearanceFilterState& state,
                          bool* rejected_upward_jump = nullptr);
   v5::Solution solveTracking(const LongPlan& plan, double age, const v5::State& actual,
-                             double speed_cap, double margin) const;
+                             double speed_cap, double margin, Control prior) const;
   bool sequenceIsSafe(const v5::State& actual, const v5::Solution& solution,
                       double margin, SafetyFailure* failure = nullptr) const;
   void updateTrackingMargin(const TrackingPrediction& prediction,
@@ -148,7 +149,29 @@ private:
   bool initialized_{false};
   bool goal_reached_{false};
   tf2_ros::Buffer* tf_{nullptr};
-  ros::Time last_planner_update_;
+  struct PlannerResult {
+    LongPlan plan;
+    double finished, elapsed_ms;
+    bool retry;
+  };
+  struct TrackerResult {
+    v5::Solution solution;
+    Control reference;
+    std::uint64_t id;
+    double age, finished, elapsed_ms;
+  };
+  std::future<PlannerResult> planning_;
+  std::future<TrackerResult> tracking_job_;
+  TrackerResult active_{};
+  double epoch_{0}, last_tick_time_{0};
+  int next_tick_{0};
+  bool running_{false};
+  void resetPipeline();
+  void drainWorkers();
+  bool pipelineStep(double now, const geometry_msgs::PoseStamped& pose,
+                    const v5::State& actual, double cap, double scale,
+                    double lookahead, double recovery, double& planner_ms);
+
   Control planner_command_;
   double path_progress_{0.0};
   double global_plan_length_{0.0};
@@ -183,7 +206,6 @@ private:
   double control_period_{0.16};
   double command_period_{0.05};
   double planner_period_{0.48};
-  double planner_update_period_{0.10};
   int tracking_horizon_steps_{3};
   int planner_horizon_steps_{6};
   int planner_brake_stages_{3};

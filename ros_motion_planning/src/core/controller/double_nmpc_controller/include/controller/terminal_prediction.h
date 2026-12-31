@@ -128,15 +128,14 @@ inline Solution solve(const State& x, const Nodes& ref, double alpha, Input prev
     last = u;
   }
   const Input nominal_first{seed[0], seed[1]};
-  const int status = nlp::minimize(seed, steps, 100, 0.005, [&](const double* z) {
+  const int status = nlp::minimize(seed, steps, 250, 0.040, [&](const double* z) {
     Sequence u{};
     for (std::size_t i = 0; i < u.size(); ++i) {
       u[i] = {z[2*i], z[2*i+1]};
       if (!project(i, i ? u[i-1] : previous, u[i])) return nlp::Value{1e9, 1e4};
     }
     auto trial = evaluate(x, u, ref, alpha);
-    // The first move is issued faster than the prediction grid. Penalize
-    // alternating corrections away from its reachable nominal input.
+    // Penalize alternating corrections away from the reachable nominal input.
     trial.cost += 2.0*square(u[0].v - nominal_first.v) +
                   0.5*square(u[0].w - nominal_first.w);
     if (!std::isfinite(trial.cost) || !std::isfinite(trial.terminal_eta))

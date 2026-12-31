@@ -6,8 +6,7 @@
 control_period: 0.16
 command_period: 0.05
 planner_period: 0.48
-# Recompute the long layer at 10 Hz without changing its 0.48 s prediction step.
-planner_update_period: 0.10
+# RMPC refreshes every planner_period, TMPC every control_period.
 tracking_horizon_steps: 3
 planner_horizon_steps: 6
 # Long plans always append this fixed 3 x 0.48 s rate-limited brake tail and
@@ -29,7 +28,7 @@ max_linear_acceleration: 0.25
 max_linear_deceleration: 0.65
 robot_radius: 0.16
 
-# The planner predicts 6 x planner_period = 2.88 s but is refreshed every 0.10 s,
+# The planner predicts 6 x planner_period = 2.88 s and refreshes every 0.48 s,
 # independently of the 0.16 s tracking discretization. Future curvature limits
 # the speed before the bend without keeping a 0.48 s stale plan.
 max_lateral_acceleration: 0.35

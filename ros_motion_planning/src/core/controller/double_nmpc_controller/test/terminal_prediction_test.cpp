@@ -33,6 +33,15 @@ int main() {
   CHECK(eta(sample(start, stages, 0.48, 0.53).state,
             propagate(boundary.state, b, 0.05), alpha) < 1e-20);
 
+  // The next RMPC retains the old second stage over the entire overlap.
+  const std::array<Stage, 2> shifted_plan{{{b}, {a}}};
+  for (int j = 0; j <= 3; ++j) {
+    const auto old_ref = sample(start, stages, 0.48, 0.48 + j*step);
+    const auto new_ref = sample(boundary.state, shifted_plan, 0.48, j*step);
+    CHECK(eta(old_ref.state, new_ref.state, alpha) < 1e-20);
+    if (j < 3) CHECK(old_ref.input.v == new_ref.input.v);
+  }
+
   // A feasible reference with six distinct components must not be collapsed
   // into a repeated first input. Its terminal speed differs from the command.
   Nodes ref{};
