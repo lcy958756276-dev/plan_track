@@ -18,7 +18,6 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
 #include "controller/double_nmpc_controller.h"
-#include "controller/terminal_prediction.h"
 
 PLUGINLIB_EXPORT_CLASS(rmp::controller::DoubleNMPCController, nav_core::BaseLocalPlanner)
 
@@ -123,6 +122,10 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   nh.param("margin_rise_per_cycle", margin_rise_per_cycle_, margin_rise_per_cycle_);
   nh.param("margin_fall_per_cycle", margin_fall_per_cycle_, margin_fall_per_cycle_);
 
+  if (tracking_horizon_steps_ != 3 || !(std::abs(control_period_ - v5::step) <= 1e-9) ||
+      !(planner_period_ > 0.0) || !(command_period_ > 0.0)) {
+    throw std::invalid_argument("TMPC requires 3 x 0.16 s and positive planner/command periods");
+  }
   planner_update_period_ = std::max(1e-3, planner_update_period_);
   planner_horizon_steps_ = std::max(1, planner_horizon_steps_);
   if (planner_brake_stages_ != 3) {
@@ -294,11 +297,28 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   const double path_speed_cap = std::min(curve_speed_limit, path_speed.speed_cap_mps);
 
   const ros::Time now = ros::Time::now();
+  const double robot_yaw = tf2::getYaw(robot_pose.pose.orientation);
+  if (!std::isfinite(current.v) || !std::isfinite(current.w) || !std::isfinite(robot_yaw)) {
+    ROS_WARN_THROTTLE(1.0, "[TMPC_REJECT] invalid measured velocity or heading");
+    return false;
+  }
+  const v5::State actual{robot_pose.pose.position.x, robot_pose.pose.position.y,
+                         robot_yaw, current.v, current.w};
   const double measured_clearance = obstacleClearance(robot_pose.pose.position.x,
                                                        robot_pose.pose.position.y);
   bool clearance_jump_rejected = false;
   const double clearance = filterClearance(measured_clearance, clearance_filter_,
                                            &clearance_jump_rejected);
+  const auto tracker_reference = poseAtPathArcLength(path_progress_ + tracker_lookahead);
+  const double target_heading = std::atan2(
+      tracker_reference.pose.position.y - robot_pose.pose.position.y,
+      tracker_reference.pose.position.x - robot_pose.pose.position.x);
+  const double heading_error = normalizeAngle(target_heading - tf2::getYaw(robot_pose.pose.orientation));
+  const double tracking_speed_scale = headingSpeedScale(dynamic_speed_and_margin_, heading_error);
+
+  const auto trackingCap = [&](double planned_v) {
+    return tracking_speed_scale * std::min(path_speed_cap, planned_v);
+  };
   double planner_elapsed_ms = 0.0;
   if (!terminal_approach && !clearance_jump_rejected && (last_planner_update_.isZero() ||
       (now - last_planner_update_).toSec() >= planner_update_period_)) {
@@ -309,11 +329,46 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     const auto plan_at = [&](double lookahead) {
       used_lookahead = lookahead;
       planner_reference_ = poseAtPathArcLength(path_progress_ + lookahead);
-      const Control control = chooseControl(robot_pose, current, planner_reference_,
+      const Control control = choosePlannerControl(robot_pose, current, planner_reference_,
                                             planner_horizon_steps_, planner_period_,
-                                            path_speed_cap, planner_margin_snapshot_, true,
+                                            path_speed_cap, planner_margin_snapshot_,
                                             &path_projection, &search);
-      return buildLongPlan(robot_pose, control, planner_margin_snapshot_, now);
+      auto plan = buildLongPlan(robot_pose, control, planner_margin_snapshot_, now);
+      plan.start_velocity = current;
+      // Before handoff, check whether the proposed jump can be tracked from
+      // the last applied input. A changed proposal needs a fresh brake certificate.
+      const auto reachable = limitWheelSpeedTransition(rateLimit(control));
+      if (plan.full_valid && (std::abs(reachable.v-control.v) > 1e-9 ||
+                              std::abs(reachable.w-control.w) > 1e-9 ||
+                              trackingCap(control.v) < control.v - 1e-9) &&
+          !solveTracking(plan, 0.0, actual, trackingCap(control.v),
+                         planner_margin_snapshot_).valid) {
+        // Use the prediction interval for the nominal ramp. Using just one
+        // command tick here can stall the ramp when measured speed rises fast.
+        const double dv = control.v - previous_command_.v;
+        const double change = dv >= 0 ? max_linear_acceleration_ : max_linear_deceleration_;
+        const double dv_step = std::min(0.22, change * v5::step);
+        const double dw_step = std::min(0.50, max_angular_acceleration_ * v5::step);
+        Control ramp{previous_command_.v + clamp(dv, -dv_step, dv_step),
+                     previous_command_.w + clamp(control.w - previous_command_.w, -dw_step, dw_step)};
+        const double wlim = forwardTurnLimit(ramp.v, std::min(max_angular_velocity_,
+            max_lateral_acceleration_ / std::max(0.05, ramp.v)));
+        // Do not request an immediate turn that the wheel-speed floor rules
+        // out on the very first command, even if later stages can turn.
+        const double first_turn = forwardTurnLimit(reachable.v, wlim);
+        ramp.w = clamp(ramp.w, -first_turn, first_turn);
+        plan = buildLongPlan(robot_pose, ramp, planner_margin_snapshot_, now);
+        plan.start_velocity = current;
+        if (!plan.full_valid || !solveTracking(plan, 0.0, actual, trackingCap(ramp.v),
+                                              planner_margin_snapshot_).valid) {
+          ramp = reachable;
+          plan = buildLongPlan(robot_pose, ramp, planner_margin_snapshot_, now);
+          plan.start_velocity = current;
+        }
+        ROS_INFO("[TMPC_HANDOFF] t=%.6f requested=(%.4f,%.4f) retry=(%.4f,%.4f)",
+                 now.toSec(), control.v, control.w, ramp.v, ramp.w);
+      }
+      return plan;
     };
     const char* profile_mode = use_speed_profile ? "profile" : "disabled";
     double reference_distance = planner_lookahead;
@@ -345,7 +400,6 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
           search.max_speed_w_min, search.max_speed_w_max, search.max_speed_motion_safe_count);
       cached_long_plan_ = plan_at(planner_lookahead);
     }
-    cached_long_plan_.start_velocity = current;
     cached_long_plan_.id = next_long_plan_id_++;
     ROS_INFO("[NMPC_LONG_SPEED] id=%llu path_s=%.3f speed_mode=%s heading_source=%s "
              "steering_error_rad=%.3f speed_heading_error_rad=%.3f applied_cap_mps=%.3f "
@@ -405,26 +459,11 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     planner_elapsed_ms = (ros::WallTime::now() - planner_started).toSec() * 1000.0;
     last_planner_update_ = now;
   }
-  const auto tracker_reference = poseAtPathArcLength(path_progress_ + tracker_lookahead);
-  const double target_heading = std::atan2(
-      tracker_reference.pose.position.y - robot_pose.pose.position.y,
-      tracker_reference.pose.position.x - robot_pose.pose.position.x);
-  const double heading_error = normalizeAngle(target_heading - tf2::getYaw(robot_pose.pose.orientation));
-  const double tracking_speed_scale = headingSpeedScale(dynamic_speed_and_margin_, heading_error);
-
   // The tracking optimizer may refine steering, but cannot exceed the low-rate plan's
   // speed. This prevents a short-horizon tracker from re-accelerating before a bend.
-  const double tracking_speed_cap = std::min(path_speed_cap, planner_command_.v);
-  const bool planner_requests_in_place_turn =
-      planner_command_.v <= 1e-4 && std::fabs(planner_command_.w) > 1e-3;
-  const double long_plan_age = cached_long_plan_.full_valid
-      ? (now - cached_long_plan_.created_at).toSec() : -1.0;
-  const bool use_tracking_turn_reference = !terminal_approach && !planner_requests_in_place_turn &&
-      long_plan_age >= 0.0 && long_plan_age < planner_period_;
-  const double* tracking_turn_reference = use_tracking_turn_reference ? &planner_command_.w : nullptr;
-  // If the long layer has selected a safe in-place turn, preserve that decision.
-  // Letting the short layer re-optimize with a zero linear-speed cap produced tiny,
-  // alternating angular commands that the wheel deadband turned into endpoint jitter.
+  const double tracking_speed_cap = trackingCap(planner_command_.v);
+  const double long_plan_age = (now - cached_long_plan_.created_at).toSec();
+  v5::Solution tracking;
   Control command;
   if (terminal_approach) {
     const double terminal_heading = std::atan2(
@@ -444,50 +483,50 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     }
     planner_command_ = command;
   } else {
-    command = planner_requests_in_place_turn
-        ? Control{0.0, planner_command_.w}
-        : chooseControl(robot_pose, current, tracker_reference,
-                        tracking_horizon_steps_, control_period_,
-                        tracking_speed_cap, tracking_margin_, false, nullptr, nullptr,
-                        tracking_turn_reference);
+    tracking = solveTracking(cached_long_plan_, long_plan_age, actual,
+                             tracking_speed_cap, tracking_margin_);
+    if (!tracking.valid) {
+      if (std::isfinite(tracking.terminal_eta) && tracking.terminal_eta > v5::acceptanceLimit &&
+          !terminal_outside_) {
+        ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f",
+                 now.toSec(), now.toSec() + 3*v5::step,
+                 static_cast<unsigned long long>(cached_long_plan_.id),
+                 tracking.terminal_eta, terminal_alpha_);
+        terminal_outside_ = true;
+      }
+      ROS_WARN_THROTTLE(0.5, "[TMPC_REJECT] no admissible sequence, age=%.4f eta=%.8f",
+                        long_plan_age, tracking.terminal_eta);
+      previous_command_ = Control{};
+      last_planner_update_ = ros::Time(0);
+      return false;  // cmd_vel was zeroed at entry
+    }
+    command = {tracking.u[0].v, tracking.u[0].w};
   }
-  Control bounded = limitWheelSpeedTransition(rateLimit(command));
-  const double rate_limited_w = bounded.w;
+  terminal_outside_ = false;
+  // TMPC has already applied the wheel and slew bounds inside its search.
+  const Control bounded = terminal_approach ? limitWheelSpeedTransition(rateLimit(command)) : command;
   const Control correction{bounded.v - planner_command_.v,
                            bounded.w - planner_command_.w};
-  TrackingPrediction prediction = evaluateTrackingPrediction(
-      robot_pose, bounded, tracking_horizon_steps_, control_period_);
+  if (terminal_approach) {
+    // Preserve the existing goal-capture controller and its kinematic preview.
+    RolloutPose pose{actual.x, actual.y, actual.yaw};
+    for (std::size_t i = 0; i < tracking.u.size(); ++i) {
+      advanceRolloutPose(pose, bounded, control_period_);
+      tracking.u[i] = {bounded.v, bounded.w};
+      tracking.states[i] = {pose.x, pose.y, pose.yaw, bounded.v, bounded.w};
+    }
+  }
+  const auto prediction = evaluateTrackingPrediction(actual, tracking);
   updateTrackingMargin(prediction, correction, clearance);
 
   SafetyFailure failure;
-  const double robot_yaw = tf2::getYaw(robot_pose.pose.orientation);
-  bool output_safe = rolloutIsSafe(robot_pose.pose.position.x, robot_pose.pose.position.y,
-                                  robot_yaw, bounded, tracking_horizon_steps_, control_period_,
-                                  tracking_margin_, &failure);
-  const bool try_reachable_fallback = !output_safe && !terminal_approach &&
-                                     failure.prediction_s > 0.0;
-  if (try_reachable_fallback) {
-    const ros::WallTime search_begin = ros::WallTime::now();
-    Control replacement;
-    int tested = 0;
-    output_safe = findSafeReachableCommand(robot_pose, bounded, tracking_speed_cap,
-                                           replacement, tested);
-    ROS_INFO("[NMPC_SHORT_FALLBACK] t=%.6f result=%s long_id=%llu tested=%d search_ms=%.2f "
-             "prediction_s=%.3f cell_world=(%.3f,%.3f) margin_m=%.3f "
-             "previous=(%.3f,%.3f) rejected=(%.3f,%.3f) replacement=(%.3f,%.3f)",
-             ros::Time::now().toSec(), output_safe ? "applied" : "no_safe_candidate",
-             static_cast<unsigned long long>(cached_long_plan_.id), tested,
-             (ros::WallTime::now() - search_begin).toSec() * 1000.0,
-             failure.prediction_s, failure.cell_x, failure.cell_y, tracking_margin_,
-             previous_command_.v, previous_command_.w, bounded.v, bounded.w,
-             replacement.v, replacement.w);
-    if (output_safe) {
-      bounded = replacement;
-      prediction = evaluateTrackingPrediction(robot_pose, bounded, tracking_horizon_steps_, control_period_);
-    }
-  }
-  const double measured_predicted_clearance = predictedMinimumClearance(
-      robot_pose, bounded, tracking_horizon_steps_, control_period_);
+  // Feedback can increase padding after the solve. Recheck the exact sequence
+  // at the applied margin. No single-command replacement may bypass TMPC.
+  const bool output_safe = terminal_approach
+      ? rolloutIsSafe(actual.x, actual.y, actual.yaw, bounded, tracking_horizon_steps_,
+                      control_period_, tracking_margin_, &failure)
+      : sequenceIsSafe(actual, tracking, tracking_margin_, &failure);
+  const double measured_predicted_clearance = prediction.minimum_clearance;
   const double predicted_clearance = filterClearance(
       measured_predicted_clearance, predicted_clearance_filter_);
 
@@ -511,16 +550,12 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
     tracking_errors_pub_.publish(tracking_errors);
   }
 
-  if (!terminal_approach && !planner_requests_in_place_turn) {
-    ROS_INFO_THROTTLE(
-        0.5, "[NMPC_SHORT_TURN] long_id=%llu path_s=%.3f reference_used=%d plan_age_s=%.3f "
-        "long_w_radps=%.3f previous_w_radps=%.3f selected_w_radps=%.3f "
-        "rate_limited_w_radps=%.3f checked_w_radps=%.3f checked_minus_long_radps=%.3f "
-        "output_safe=%d fallback=%d",
-        static_cast<unsigned long long>(cached_long_plan_.id), path_progress_,
-        use_tracking_turn_reference, long_plan_age, planner_command_.w, previous_command_.w,
-        command.w, rate_limited_w, bounded.w, bounded.w - planner_command_.w,
-        output_safe, try_reachable_fallback);
+  if (!terminal_approach && output_safe) {
+    ROS_INFO_THROTTLE(0.5, "[TMPC_ACCEPT] t=%.6f long_id=%llu age=%.4f eta=%.8f "
+                      "u0=(%.4f,%.4f) u1=(%.4f,%.4f) u2=(%.4f,%.4f)",
+                      now.toSec(), static_cast<unsigned long long>(cached_long_plan_.id),
+                      long_plan_age, tracking.terminal_eta, tracking.u[0].v, tracking.u[0].w,
+                      tracking.u[1].v, tracking.u[1].w, tracking.u[2].v, tracking.u[2].w);
   }
 
   if (!output_safe) {
@@ -542,9 +577,8 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
         current.v, current.w, previous_command_.v, previous_command_.w,
         command.v, command.w, bounded.v, bounded.w, curve_speed_limit, tracking_speed_cap,
         measured_clearance, measured_predicted_clearance, predicted_clearance,
-        try_reachable_fallback ? "no_safe_candidate" :
-            (terminal_approach ? "terminal" : "current_pose_unsafe"),
-        use_tracking_turn_reference, planner_command_.w, failure.sample_body_x, failure.sample_body_y,
+        terminal_approach ? "terminal" : "sequence_rejected",
+        !terminal_approach, planner_command_.w, failure.sample_body_x, failure.sample_body_y,
         neighbors[0], neighbors[1], neighbors[2], neighbors[3], neighbors[4], neighbors[5],
         neighbors[6], neighbors[7], neighbors[8]);
     ROS_WARN_THROTTLE(
@@ -560,16 +594,10 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
         tracking_margin_, nominal_margin_, clearance, predicted_clearance,
         tracking_horizon_steps_, control_period_);
     previous_command_ = Control{};
+    last_planner_update_ = ros::Time(0);
     return false;
   }
 
-  // Monitor only the accepted output, including a successful fallback.
-  if (!terminal_approach) {
-    logTerminalExit(now, {robot_pose.pose.position.x, robot_pose.pose.position.y, robot_yaw},
-                    current, bounded);
-  } else {
-    terminal_outside_ = false;
-  }
   cmd_vel.linear.x = bounded.v;
   cmd_vel.angular.z = bounded.w;
   previous_command_ = bounded;
@@ -815,11 +843,11 @@ double DoubleNMPCController::pathCurvatureAhead(
   return 2.0 * cross / (a * b * c);
 }
 
-DoubleNMPCController::Control DoubleNMPCController::chooseControl(
+DoubleNMPCController::Control DoubleNMPCController::choosePlannerControl(
     const geometry_msgs::PoseStamped& pose, const Control& current,
     const geometry_msgs::PoseStamped& reference, int horizon_steps, double step_period,
-    double speed_cap, double margin, bool planner_layer, const PathProjection* speed_projection,
-    ControlSearchStats* stats, const double* tracking_turn_reference) const {
+    double speed_cap, double margin, const PathProjection* speed_projection,
+    ControlSearchStats* stats) const {
   const double x = pose.pose.position.x;
   const double y = pose.pose.position.y;
   const double yaw = tf2::getYaw(pose.pose.orientation);
@@ -840,13 +868,9 @@ DoubleNMPCController::Control DoubleNMPCController::chooseControl(
   search.speed_heading_error_rad = speed_heading_error;
   search.sampled_speed_max = nominal_v;
 
-  const int speed_samples = planner_layer ? 5 : 7;
-  const int turn_samples = planner_layer ? 7 : 9;
-  const int turn_candidate_count = turn_samples + (tracking_turn_reference ? 1 : 0);
-  const double heading_weight = 1.8;
-  // Express the turn-rate disagreement as heading drift over the rollout.
-  // Weight it below the terminal heading error so the tracker can still correct.
-  const double turn_reference_weight = 0.25 * heading_weight * horizon_steps * step_period;
+  constexpr int speed_samples = 5;
+  constexpr int turn_samples = 7;
+  constexpr double heading_weight = 1.8;
   double best_cost = std::numeric_limits<double>::infinity();
   Control best{0.0, 0.0};
   for (int i = 0; i < speed_samples; ++i) {
@@ -862,9 +886,7 @@ DoubleNMPCController::Control DoubleNMPCController::chooseControl(
     const double turn_center_limit = candidate_w_limit - turn_radius;
     // Shift the long-layer grid as a whole so its samples remain distinct at
     // the angular limit. A saturated nominal turn stays at the grid's edge.
-    const double turn_center = planner_layer
-        ? clamp(nominal_w, -turn_center_limit, turn_center_limit)
-        : nominal_w;
+    const double turn_center = clamp(nominal_w, -turn_center_limit, turn_center_limit);
     const bool max_speed_sample = i == speed_samples - 1;
     if (stats && max_speed_sample) {
       search.max_speed_w_min = clamp(turn_center - turn_radius,
@@ -872,10 +894,9 @@ DoubleNMPCController::Control DoubleNMPCController::chooseControl(
       search.max_speed_w_max = clamp(turn_center + turn_radius,
                                      -candidate_w_limit, candidate_w_limit);
     }
-    for (int j = 0; j < turn_candidate_count; ++j) {
+    for (int j = 0; j < turn_samples; ++j) {
       const double spread = -1.0 + 2.0 * static_cast<double>(j) / (turn_samples - 1);
-      const double desired_w = j == turn_samples
-          ? *tracking_turn_reference : turn_center + spread * 0.65 * candidate_w_limit;
+      const double desired_w = turn_center + spread * 0.65 * candidate_w_limit;
       const Control candidate{v, clamp(desired_w, -candidate_w_limit, candidate_w_limit)};
       if (!rolloutIsSafe(x, y, yaw, candidate, horizon_steps, step_period, margin)) {
         continue;
@@ -909,13 +930,11 @@ DoubleNMPCController::Control DoubleNMPCController::chooseControl(
                                       std::max(1, horizon_steps);
       const double effort_cost = 0.12 * std::fabs(candidate.v - current.v) +
                                  0.05 * std::fabs(candidate.w - current.w);
-      const double turn_reference_cost = tracking_turn_reference
-          ? turn_reference_weight * std::fabs(candidate.w - *tracking_turn_reference) : 0.0;
       // Endpoint-only tracking lets a vehicle carry lateral error until the last
       // segment. Penalizing the full predicted trajectory makes returning to the
       // global route beneficial as soon as odometry sees a deviation.
       const double cost = 8.0 * position_cost + 4.0 * cross_track_cost +
-                          heading_weight * heading_cost + effort_cost + turn_reference_cost;
+                          heading_weight * heading_cost + effort_cost;
       if (cost < best_cost) {
         best_cost = cost;
         best = candidate;
@@ -1244,18 +1263,15 @@ double DoubleNMPCController::footprintClearance(double x, double y, double yaw) 
 }
 
 DoubleNMPCController::TrackingPrediction DoubleNMPCController::evaluateTrackingPrediction(
-    const geometry_msgs::PoseStamped& pose, const Control& control, int steps,
-    double step_period) const {
+    const v5::State& actual, const v5::Solution& trajectory) const {
   TrackingPrediction prediction;
-  if (global_plan_.empty()) {
-    return prediction;
-  }
-
-  double x = pose.pose.position.x;
-  double y = pose.pose.position.y;
-  double yaw = tf2::getYaw(pose.pose.orientation);
-  const double initial_yaw = yaw;
-  for (int step = 0; step <= steps; ++step) {
+  prediction.minimum_clearance = obstacle_relevance_distance_;
+  if (global_plan_.empty()) return prediction;
+  const double initial_yaw = actual.yaw;
+  for (std::size_t step = 0; step <= trajectory.states.size(); ++step) {
+    const auto& state = step == 0 ? actual : trajectory.states[step-1];
+    const double x = state.x, y = state.y, yaw = state.yaw;
+    prediction.minimum_clearance = std::min(prediction.minimum_clearance, obstacleClearance(x, y));
     std::size_t nearest = 0;
     double nearest_distance = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < global_plan_.size(); ++i) {
@@ -1286,29 +1302,10 @@ DoubleNMPCController::TrackingPrediction DoubleNMPCController::evaluateTrackingP
         prediction.turn_activity,
         clamp(std::fabs(normalizeAngle(yaw - initial_yaw)) / 0.35, 0.0, 1.0));
 
-    x += control.v * std::cos(yaw) * step_period;
-    y += control.v * std::sin(yaw) * step_period;
-    yaw = normalizeAngle(yaw + control.w * step_period);
   }
   prediction.turn_activity = std::max(
-      prediction.turn_activity, clamp(std::fabs(control.w) / 1.0, 0.0, 1.0));
+      prediction.turn_activity, clamp(std::fabs(trajectory.u.front().w), 0.0, 1.0));
   return prediction;
-}
-
-double DoubleNMPCController::predictedMinimumClearance(
-    const geometry_msgs::PoseStamped& pose, const Control& control, int steps,
-    double step_period) const {
-  double x = pose.pose.position.x;
-  double y = pose.pose.position.y;
-  double yaw = tf2::getYaw(pose.pose.orientation);
-  double minimum_clearance = obstacle_relevance_distance_;
-  for (int step = 0; step <= steps; ++step) {
-    minimum_clearance = std::min(minimum_clearance, obstacleClearance(x, y));
-    x += control.v * std::cos(yaw) * step_period;
-    y += control.v * std::sin(yaw) * step_period;
-    yaw = normalizeAngle(yaw + control.w * step_period);
-  }
-  return minimum_clearance;
 }
 
 double DoubleNMPCController::filterClearance(
@@ -1347,40 +1344,74 @@ double DoubleNMPCController::filterClearance(
   return state.value;
 }
 
-void DoubleNMPCController::logTerminalExit(const ros::Time& now, RolloutPose pose,
-                                           const Control& measured, const Control& command) {
-  const auto& plan = cached_long_plan_;
-  const double age = (now - plan.created_at).toSec();
-  const double horizon = tracking_horizon_steps_ * control_period_;
-  if (!plan.full_valid || plan.stages.empty() || age < 0.0 || tracking_horizon_steps_ < 1 ||
-      !(control_period_ > 0.0) || !(planner_period_ > 0.0) ||
-      !(age + horizon <= planner_horizon_steps_ * planner_period_) || !(terminal_alpha_ > 0.0)) {
-    terminal_outside_ = false;
-    return;
-  }
+v5::Solution DoubleNMPCController::solveTracking(
+    const LongPlan& plan, double age, const v5::State& actual,
+    double speed_cap, double margin) const {
+  if (!plan.full_valid || plan.stages.empty() || !(age >= 0.0) ||
+      age + 3*v5::step > planner_horizon_steps_ * planner_period_ + 1e-10 ||
+      !(terminal_alpha_ > 0.0)) return {};
 
-  // Monitor only. Use the existing held command and the cached long plan.
-  // Both predictions start with measured velocities at their own timestamps.
-  const auto& start = plan.start_pose;
-  v5::State ref{start.x, start.y, start.yaw, plan.start_velocity.v, plan.start_velocity.w};
-  double remaining = age + horizon;
-  for (const auto& stage : plan.stages) {
-    if (remaining <= 1e-10) break;
-    const double duration = std::min(remaining, planner_period_);
-    ref = v5::propagate(ref, {stage.control.v, stage.control.w}, duration);
-    remaining -= duration;
+  const auto& p = plan.start_pose;
+  const v5::State start{p.x, p.y, p.yaw, plan.start_velocity.v, plan.start_velocity.w};
+  v5::Nodes ref;
+  for (std::size_t i = 0; i < ref.size(); ++i)
+    ref[i] = v5::sample(start, plan.stages, planner_period_, age + i*v5::step);
+
+  // Only the first command is sent this cycle. Enforce its actual 20 Hz
+  // transition here, then use the 0.16 s prediction grid for the other inputs.
+  const auto project = [&](std::size_t i, v5::Input prev, v5::Input& u) {
+    const double dt = i == 0 ? command_period_ : v5::step;
+    const double dv_up = std::min(0.22, max_linear_acceleration_ * dt);
+    const double dv_down = std::min(0.22, max_linear_deceleration_ * dt);
+    const double dw = std::min(0.50, max_angular_acceleration_ * dt);
+    const double lo = std::max(0.0, prev.v - dv_down);
+    const double hi = std::min(max_linear_velocity_, prev.v + dv_up);
+    // When the cap suddenly drops, keep the strongest reachable braking input.
+    // The live bearing is known only for this tick. Subsequent steps
+    // follow the speed of their corresponding nominal reference.
+    const double cap = i == 0 ? speed_cap : ref[i].input.v;
+    u.v = clamp(u.v, lo, std::max(lo, std::min(hi, cap)));
+    const double turn = (u.v == 0.0 && speed_cap > 0.0) ? 0.0 :
+        forwardTurnLimit(u.v, std::min(max_angular_velocity_,
+            max_lateral_acceleration_ / std::max(0.05, u.v)));
+    const double wlo = std::max(-turn, prev.w - dw);
+    const double whi = std::min(turn, prev.w + dw);
+    if (wlo > whi) return false;
+    u.w = clamp(u.w, wlo, whi);
+    return std::isfinite(u.v) && std::isfinite(u.w);
+  };
+  const v5::Input last{previous_command_.v, previous_command_.w};
+  // Check the best solution first to avoid costmap scans on every iterate.
+  const auto safe = [&](const v5::Solution& s) { return sequenceIsSafe(actual, s, margin); };
+  auto best = v5::solve(actual, ref, terminal_alpha_, last, project,
+                        [](const v5::Solution&) { return true; });
+  if (best.valid && !safe(best)) {
+    best = v5::solve(actual, ref, terminal_alpha_, last, project, safe);
   }
-  const v5::State actual{pose.x, pose.y, pose.yaw, measured.v, measured.w};
-  const auto predicted = v5::propagate(actual, {command.v, command.w}, horizon);
-  const double eta = v5::eta(predicted, ref, terminal_alpha_);
-  const bool outside = eta > v5::acceptanceLimit;
-  if (outside && !terminal_outside_) {
-    ROS_WARN("[NMPC_TERMINAL_EXIT] t=%.6f predicted_t=%.6f long_id=%llu eta=%.8f alpha=%.8f "
-             "limit=%.3f model=v5_lag",
-             now.toSec(), now.toSec() + horizon, static_cast<unsigned long long>(plan.id),
-             eta, terminal_alpha_, v5::acceptanceLimit);
+  return best;
+}
+
+bool DoubleNMPCController::sequenceIsSafe(const v5::State& actual,
+                                          const v5::Solution& solution,
+                                          double margin, SafetyFailure* failure) const {
+  // Preserve the existing held-command safety guard as well as checking all
+  // stages of the actual optimization trajectory with the same padded body.
+  const Control first{solution.u[0].v, solution.u[0].w};
+  if (!rolloutIsSafe(actual.x, actual.y, actual.yaw, first, tracking_horizon_steps_,
+                     control_period_, margin, failure)) return false;
+  const int count = safetySubsteps(v5::step);
+  for (std::size_t i = 0; i < solution.u.size(); ++i) {
+    const auto& start = i == 0 ? actual : solution.states[i-1];
+    for (int j = 1; j <= count; ++j) {
+      const double dt = v5::step * j / count;
+      const auto x = v5::propagate(start, solution.u[i], dt);
+      if (!poseIsSafe(x.x, x.y, x.yaw, margin, failure)) {
+        if (failure) failure->prediction_s = i*v5::step + dt;
+        return false;
+      }
+    }
   }
-  terminal_outside_ = outside;
+  return true;
 }
 
 void DoubleNMPCController::updateTrackingMargin(const TrackingPrediction& prediction,
@@ -1470,46 +1501,6 @@ void DoubleNMPCController::updateTrackingMargin(const TrackingPrediction& predic
   std_msgs::Float64 margin_message;
   margin_message.data = tracking_margin_;
   margin_pub_.publish(margin_message);
-}
-
-bool DoubleNMPCController::findSafeReachableCommand(
-    const geometry_msgs::PoseStamped& pose, const Control& rejected,
-    double speed_cap, Control& replacement, int& tested) const {
-  const Control lower = rateLimit({0.0, -max_angular_velocity_});
-  // Avoid accelerating during recovery. If the cap is already below the
-  // reachable range, rateLimit returns the maximum allowed braking command.
-  const Control upper = rateLimit({
-      std::min({speed_cap, rejected.v, previous_command_.v}), max_angular_velocity_});
-  const double v_width = std::max(upper.v - lower.v, 1e-6);
-  const double w_width = std::max(upper.w - lower.w, 1e-6);
-  constexpr int speed_samples = 7;
-  constexpr int turn_samples = 9;
-  double best_cost = std::numeric_limits<double>::infinity();
-  for (int i = 0; i < speed_samples; ++i) {
-    if (i > 0 && upper.v == lower.v) break;
-    const double v = lower.v + (upper.v - lower.v) * i / (speed_samples - 1);
-    const double lateral_w_limit = std::max(0.0, max_lateral_acceleration_) / std::max(v, 0.05);
-    const double turn_limit = forwardTurnLimit(v, lateral_w_limit);
-    const double w_min = std::max(lower.w, -turn_limit);
-    const double w_max = std::min(upper.w, turn_limit);
-    if (w_min > w_max) continue;
-    for (int j = 0; j < turn_samples; ++j) {
-      if (j > 0 && w_min == w_max) break;
-      const double w = w_min + (w_max - w_min) * j / (turn_samples - 1);
-      const double dv = (rejected.v - v) / v_width;
-      const double dw = (rejected.w - w) / w_width;
-      const double cost = dv * dv + dw * dw;
-      if (cost >= best_cost) continue;
-      const Control candidate{v, w};
-      ++tested;
-      if (rolloutIsSafe(pose.pose.position.x, pose.pose.position.y, tf2::getYaw(pose.pose.orientation),
-                        candidate, tracking_horizon_steps_, control_period_, tracking_margin_)) {
-        replacement = candidate;
-        best_cost = cost;
-      }
-    }
-  }
-  return std::isfinite(best_cost);
 }
 
 double DoubleNMPCController::forwardTurnLimit(double speed, double angular_limit) const {

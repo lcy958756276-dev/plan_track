@@ -32,3 +32,8 @@ add_library(${PROJECT_NAME}
 target_link_libraries(${PROJECT_NAME}
   ${catkin_LIBRARIES}
 )
+
+if(CATKIN_ENABLE_TESTING)
+  add_executable(double_nmpc_terminal_test test/terminal_prediction_test.cpp)
+  add_test(NAME double_nmpc_terminal_prediction COMMAND double_nmpc_terminal_test)
+endif()

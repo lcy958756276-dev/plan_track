@@ -11,6 +11,7 @@
 #include <tf2_ros/buffer.h>
 
 #include "controller/controller.h"
+#include "controller/terminal_prediction.h"
 
 namespace rmp::controller {
 
@@ -39,6 +40,7 @@ private:
     double max_position_error{0.0};
     double max_heading_error{0.0};
     double turn_activity{0.0};
+    double minimum_clearance{0.0};
   };
 
   struct PathProjection {
@@ -97,9 +99,7 @@ private:
     Control control;
   };
 
-  // The cache is a safety certificate for the long layer, not a delayed pose
-  // reference for the tracker. This deliberately avoids the stale-reference
-  // behavior observed with the previous asynchronous experiment.
+  // Keep the launch state for time-aligned sampling of the nominal long plan.
   struct LongPlan {
     std::uint64_t id{0};
     ros::Time created_at;
@@ -120,12 +120,11 @@ private:
   PathProjection projectOntoPath(const geometry_msgs::PoseStamped& pose,
                                  double minimum_arc_length) const;
   geometry_msgs::PoseStamped poseAtPathArcLength(double arc_length) const;
-  Control chooseControl(const geometry_msgs::PoseStamped& pose, const Control& current,
+  Control choosePlannerControl(const geometry_msgs::PoseStamped& pose, const Control& current,
                         const geometry_msgs::PoseStamped& reference, int horizon_steps,
                         double step_period, double speed_cap, double margin,
-                        bool planner_layer, const PathProjection* speed_projection = nullptr,
-                        ControlSearchStats* stats = nullptr,
-                        const double* tracking_turn_reference = nullptr) const;
+                        const PathProjection* speed_projection = nullptr,
+                        ControlSearchStats* stats = nullptr) const;
   LongPlan buildLongPlan(const geometry_msgs::PoseStamped& pose,
                          const Control& first_control, double margin,
                          const ros::Time& created_at) const;
@@ -143,23 +142,19 @@ private:
   void buildPathSpeedProfile();
   PathSpeed pathSpeedAt(double arc_m) const;
   TrackingPrediction evaluateTrackingPrediction(
-      const geometry_msgs::PoseStamped& pose, const Control& control,
-      int steps, double step_period) const;
+      const v5::State& actual, const v5::Solution& prediction) const;
   double footprintClearance(double x, double y, double yaw) const;
-  double predictedMinimumClearance(const geometry_msgs::PoseStamped& pose,
-                                   const Control& control, int steps,
-                                   double step_period) const;
   double filterClearance(double measured, ClearanceFilterState& state,
                          bool* rejected_upward_jump = nullptr);
-  void logTerminalExit(const ros::Time& now, RolloutPose pose, const Control& measured,
-                       const Control& command);
+  v5::Solution solveTracking(const LongPlan& plan, double age, const v5::State& actual,
+                             double speed_cap, double margin) const;
+  bool sequenceIsSafe(const v5::State& actual, const v5::Solution& solution,
+                      double margin, SafetyFailure* failure = nullptr) const;
   void updateTrackingMargin(const TrackingPrediction& prediction,
                             const Control& correction, double clearance);
   Control rateLimit(const Control& desired) const;
   double forwardTurnLimit(double speed, double angular_limit) const;
   Control limitWheelSpeedTransition(const Control& command) const;
-  bool findSafeReachableCommand(const geometry_msgs::PoseStamped& pose, const Control& rejected,
-                                double speed_cap, Control& replacement, int& tested) const;
   static double normalizeAngle(double angle);
   static double clamp(double value, double low, double high);
 

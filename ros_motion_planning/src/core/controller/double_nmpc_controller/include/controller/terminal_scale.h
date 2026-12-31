@@ -18,8 +18,7 @@ inline double terminalAlpha(double tightening_m) {
   return tightening_m * std::sqrt(std::min(longitudinal, lateral));
 }
 
-// Rounded V5 quadratic form in the reference frame. v and w are
-// rollout commands in this controller's kinematic prediction model.
+// Rounded V5 quadratic form in the reference frame, using predicted state errors.
 inline double terminalEta(double longitudinal, double lateral, double heading,
                           double dv, double dw, double alpha) {
   const double q = 0.2491 * longitudinal * longitudinal + 0.3530 * lateral * lateral +
