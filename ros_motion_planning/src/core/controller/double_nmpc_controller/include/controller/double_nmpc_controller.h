@@ -79,11 +79,9 @@ private:
     const char* reason{"none"};
     double prediction_s{0.0};
     double x{0.0}, y{0.0}, yaw{0.0};
-    double sample_x{0.0}, sample_y{0.0};
-    double sample_body_x{0.0}, sample_body_y{0.0};
+    double clearance{-1.0};
     double cell_x{0.0}, cell_y{0.0};
     int mx{-1}, my{-1}, cost{-1};
-    std::array<int, 9> neighbor_costs{{-1, -1, -1, -1, -1, -1, -1, -1, -1}};
     Control control;
   };
 
@@ -114,24 +112,21 @@ private:
                         const PathProjection& projection, double speed_cap, double lookahead,
                         double margin, const ros::Time& now, bool conservative, Control prior, const Control* fixed) const;
   LongPlan buildLongPlan(const geometry_msgs::PoseStamped& pose,
-                         const std::vector<Control>& motion, double margin,
+                         const Control& current, const std::vector<Control>& motion, double margin,
                          const ros::Time& created_at, bool measure) const;
-  bool appendCertifiedStage(LongPlan& plan, RolloutPose& pose,
+  bool appendCertifiedStage(LongPlan& plan, v5::State& state,
                             const Control& control, double margin, bool measure) const;
-  static void advanceRolloutPose(RolloutPose& pose, const Control& control, double period);
   int safetySubsteps(double period) const;
-  bool rolloutIsSafe(double x, double y, double yaw, const Control& control,
-                     int steps, double step_period, double margin,
-                     SafetyFailure* failure = nullptr) const;
   bool poseIsSafe(double x, double y, double yaw, double margin,
                   SafetyFailure* failure = nullptr) const;
-  double obstacleClearance(double x, double y) const;
+
   double pathCurvatureAhead(const geometry_msgs::PoseStamped& pose) const;
   void buildPathSpeedProfile();
   PathSpeed pathSpeedAt(double arc_m) const;
   TrackingPrediction evaluateTrackingPrediction(
       const v5::State& actual, const v5::Solution& prediction) const;
-  double footprintClearance(double x, double y, double yaw) const;
+  double footprintClearance(double x, double y, double yaw, double limit,
+                            SafetyFailure* failure = nullptr) const;
   double filterClearance(double measured, ClearanceFilterState& state,
                          bool* rejected_upward_jump = nullptr);
   v5::Solution solveTracking(const LongPlan& plan, double age, const v5::State& actual,

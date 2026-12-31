@@ -1,4 +1,5 @@
 #include "controller/terminal_prediction.h"
+#include "controller/body_clearance.h"
 #include <cstdio>
 
 using namespace rmp::controller;
@@ -7,6 +8,25 @@ using namespace rmp::controller::v5;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "Failed line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 int main() {
+  const auto fixed = makeTerminalScale(0.10, false, 0.02);
+  CHECK(std::abs(fixed.base_margin_m - 0.12) < 1e-12);
+  CHECK(fixed.max_margin_m == fixed.base_margin_m);
+  CHECK(fixed.alpha == terminalAlpha(0.10));
+  CHECK(makeTerminalScale(0.10, true, 0.0).alpha == fixed.alpha);
+  const BodyFootprint body(0.0);
+  constexpr double h = 0.025;
+  CHECK(std::abs(body.gap(0,0.295,h)-0.12) < 1e-12);
+  CHECK(body.gap(0,0.294,h) < fixed.base_margin_m);
+  CHECK(body.gap(0,0.296,h) > fixed.base_margin_m);
+  CHECK(body.gap(0.31,0,h) == 0.0);
+  // Nine centimetres along both axes clears the corner by 12.73 cm.
+  CHECK(std::abs(body.gap(0.415,0.265,h)-std::hypot(0.09,0.09)) < 1e-12);
+  CHECK(body.gap(0.415,0.265,h) > fixed.base_margin_m);
+  CHECK(body.gap(-0.405,-0.255,h) < fixed.base_margin_m);
+  const BodyFootprint rotated(std::atan(1.0));
+  CHECK(rotated.gap(0.20,0.20,h) == 0.0);
+  CHECK(std::abs(rotated.gap(0.30,0.30,h)-(0.275*std::sqrt(2.0)-0.30)) < 1e-12);
+
   const double alpha = terminalAlpha(0.02);
   const State start{1, -0.7, 3.12, 0.11, 0.1};
   // Independent direct calculation with the full rounded V5 matrix.

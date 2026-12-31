@@ -20,6 +20,7 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
 #include "controller/double_nmpc_controller.h"
+#include "controller/body_clearance.h"
 
 PLUGINLIB_EXPORT_CLASS(rmp::controller::DoubleNMPCController, nav_core::BaseLocalPlanner)
 
@@ -34,13 +35,6 @@ struct GridScope {
 };
 template<class T> bool ready(std::future<T>& job) {
   return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-}
-constexpr double kBodyHalfLength = 0.30;
-constexpr double kBodyHalfWidth = 0.15;
-
-double pointToBox(double x, double y, double half_length, double half_width) {
-  return std::hypot(std::max(std::abs(x) - half_length, 0.0),
-                    std::max(std::abs(y) - half_width, 0.0));
 }
 }  // namespace
 
@@ -104,7 +98,11 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   if (!std::isfinite(tightening_m) || tightening_m <= 0.0) {
     throw std::invalid_argument("Expected positive constraint_tightening_m");
   }
-  const auto scale = makeTerminalScale(tightening_m, dynamic_speed_and_margin_);
+  double fixed_safe = 0.02;
+  nh.param("fixed_safe_m", fixed_safe, fixed_safe);
+  if (!std::isfinite(fixed_safe) || fixed_safe < 0.0)
+    throw std::invalid_argument("Expected nonnegative fixed_safe_m");
+  const auto scale = makeTerminalScale(tightening_m, dynamic_speed_and_margin_, fixed_safe);
   min_margin_ = nominal_margin_ = scale.base_margin_m;
   max_margin_ = scale.max_margin_m;
   nh.param("obstacle_relevance_distance", obstacle_relevance_distance_,
@@ -171,8 +169,8 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
   terminal_alpha_ = scale.alpha;
   alpha_message.data = terminal_alpha_;
   terminal_alpha_pub_.publish(alpha_message);
-  ROS_INFO("[NMPC_SCALE] dynamic=%d d_m=%.5f alpha=%.8f max_margin_m=%.5f",
-           dynamic_speed_and_margin_, tightening_m, scale.alpha, max_margin_);
+  ROS_INFO("[NMPC_SCALE] dynamic=%d d_m=%.5f fixed_safe_m=%.5f base_gap_m=%.5f alpha=%.8f max_margin_m=%.5f",
+           dynamic_speed_and_margin_, tightening_m, fixed_safe, nominal_margin_, scale.alpha, max_margin_);
   risk_pub_ = nh.advertise<std_msgs::Float64>("tracking_risk", 1);
   tracking_margin_pub_ = nh.advertise<std_msgs::Float64>("tracking_margin", 1);
   margin_pub_ = nh.advertise<std_msgs::Float64>("dynamic_safe_margin", 1);
@@ -197,7 +195,7 @@ void DoubleNMPCController::initialize(std::string name, tf2_ros::Buffer* tf,
                   << max_margin_ << "] m. Set ~" << name
                   << "/max_linear_velocity explicitly before high-speed operation.");
   const int long_substeps = safetySubsteps(planner_period_);
-  ROS_INFO("[NMPC_LONG_MODEL] integration=continuous_substeps stage_s=%.3f substeps=%d "
+  ROS_INFO("[NMPC_LONG_MODEL] integration=v5_lag clearance=euclidean stage_s=%.3f substeps=%d "
            "substep_s=%.3f motion_stages=%d brake_stages=%d",
            planner_period_, long_substeps, planner_period_ / long_substeps,
            planner_horizon_steps_, planner_brake_stages_);
@@ -333,8 +331,9 @@ bool DoubleNMPCController::pipelineStep(double now, const geometry_msgs::PoseSta
              static_cast<unsigned long long>(p.id), p.created_at.toSec(),
              result.retry ? "fallback" : "profile", p.solver_status, p.evaluations, p.full_valid, planner_ms);
     if (result.finished > due + 1e-6 || !p.full_valid || p.stages.empty()) {
-      ROS_WARN("[NMPC_LONG_REJECT] tick=%d late=%d stage=%d reason=%s", k,
-               result.finished > due + 1e-6, p.first_invalid_stage, p.failure.reason);
+      ROS_WARN("[NMPC_LONG_REJECT] tick=%d late=%d stage=%d reason=%s prediction_s=%.3f gap_m=%.5f required_m=%.5f cell=(%d,%d)", k,
+               result.finished > due + 1e-6, p.first_invalid_stage, p.failure.reason,
+               p.failure.prediction_s, p.failure.clearance, p.margin, p.failure.mx, p.failure.my);
       return false;
     }
   }
@@ -475,8 +474,8 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   }
   const v5::State actual{robot_pose.pose.position.x, robot_pose.pose.position.y,
                          robot_yaw, current.v, current.w};
-  const double measured_clearance = obstacleClearance(robot_pose.pose.position.x,
-                                                       robot_pose.pose.position.y);
+  const double measured_clearance = footprintClearance(actual.x, actual.y, actual.yaw,
+                                                       obstacle_relevance_distance_);
   const double clearance = filterClearance(measured_clearance, clearance_filter_);
   const auto tracker_reference = poseAtPathArcLength(path_progress_ + tracker_lookahead);
   const double target_heading = std::atan2(
@@ -548,24 +547,19 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   const Control correction{bounded.v - planner_command_.v,
                            bounded.w - planner_command_.w};
   if (terminal_approach) {
-    // Preserve the existing goal-capture controller and its kinematic preview.
-    RolloutPose pose{actual.x, actual.y, actual.yaw};
+    auto state = actual;
     for (std::size_t i = 0; i < tracking.u.size(); ++i) {
-      advanceRolloutPose(pose, bounded, control_period_);
       tracking.u[i] = {bounded.v, bounded.w};
-      tracking.states[i] = {pose.x, pose.y, pose.yaw, bounded.v, bounded.w};
+      state = v5::propagate(state, tracking.u[i], v5::step);
+      tracking.states[i] = state;
     }
   }
   const auto prediction = evaluateTrackingPrediction(actual, tracking);
   updateTrackingMargin(prediction, correction, clearance);
 
   SafetyFailure failure;
-  // Feedback can increase padding after the solve. Recheck the exact sequence
-  // at the applied margin. No single-command replacement may bypass TMPC.
-  const bool output_safe = terminal_approach
-      ? rolloutIsSafe(actual.x, actual.y, actual.yaw, bounded, tracking_horizon_steps_,
-                      control_period_, tracking_margin_, &failure)
-      : sequenceIsSafe(actual, tracking, tracking_margin_, &failure);
+  // Recheck the actual sequence against live odometry and the updated margin.
+  const bool output_safe = sequenceIsSafe(actual, tracking, tracking_margin_, &failure);
   const double measured_predicted_clearance = prediction.minimum_clearance;
   const double predicted_clearance = filterClearance(
       measured_predicted_clearance, predicted_clearance_filter_);
@@ -576,8 +570,8 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
 
   if (footprint_clearance_pub_.getNumSubscribers() > 0) {
     std_msgs::Float64 footprint_clearance_message;
-    footprint_clearance_message.data = footprintClearance(
-        robot_pose.pose.position.x, robot_pose.pose.position.y, robot_yaw);
+    footprint_clearance_message.data = footprintClearance(actual.x, actual.y, actual.yaw,
+                                                            std::numeric_limits<double>::infinity());
     footprint_clearance_pub_.publish(footprint_clearance_message);
   }
 
@@ -599,28 +593,15 @@ bool DoubleNMPCController::computeVelocityCommands(geometry_msgs::Twist& cmd_vel
   }
 
   if (!output_safe) {
-    const auto& neighbors = failure.neighbor_costs;
     ROS_WARN_THROTTLE(0.5,
         "[NMPC_OUTPUT_REJECT] t=%.6f frame=%s long_id=%llu terminal=%d reason=%s prediction_s=%.3f "
-        "hit_pose=(%.3f,%.3f,%.3frad) sample=(%.3f,%.3f) cell=(%d,%d) "
-        "cell_world=(%.3f,%.3f) cost=%d margin_m=%.3f "
-        "odom=(%.3f,%.3f) previous=(%.3f,%.3f) desired=(%.3f,%.3f) bounded=(%.3f,%.3f) "
-        "curve_cap=%.3f track_cap=%.3f center_now_raw_m=%.3f "
-        "center_pred_raw_m=%.3f center_pred_filtered_m=%.3f fallback=%s "
-        "long_turn_reference_used=%d long_w_radps=%.3f sample_body_m=(%.3f,%.3f) "
-        "neighbor_costs_y_asc=[%d,%d,%d/%d,%d,%d/%d,%d,%d]",
-        ros::Time::now().toSec(), robot_pose.header.frame_id.c_str(),
+        "hit_pose=(%.3f,%.3f,%.3frad) gap_m=%.5f required_m=%.5f cell=(%d,%d) "
+        "cell_world=(%.3f,%.3f) cost=%d odom=(%.3f,%.3f) bounded=(%.3f,%.3f)",
+        now.toSec(), robot_pose.header.frame_id.c_str(),
         static_cast<unsigned long long>(active_.id), terminal_approach,
         failure.reason, failure.prediction_s, failure.x, failure.y, failure.yaw,
-        failure.sample_x, failure.sample_y, failure.mx, failure.my,
-        failure.cell_x, failure.cell_y, failure.cost, tracking_margin_,
-        current.v, current.w, previous_command_.v, previous_command_.w,
-        command.v, command.w, bounded.v, bounded.w, curve_speed_limit, tracking_speed_cap,
-        measured_clearance, measured_predicted_clearance, predicted_clearance,
-        terminal_approach ? "terminal" : "sequence_rejected",
-        !terminal_approach, planner_command_.w, failure.sample_body_x, failure.sample_body_y,
-        neighbors[0], neighbors[1], neighbors[2], neighbors[3], neighbors[4], neighbors[5],
-        neighbors[6], neighbors[7], neighbors[8]);
+        failure.clearance, tracking_margin_, failure.mx, failure.my, failure.cell_x, failure.cell_y,
+        failure.cost, current.v, current.w, bounded.v, bounded.w);
     ROS_WARN_THROTTLE(
         0.5,
         "[DOUBLE_NMPC_DIAG] SAFETY_STOP: pose=(%.3f,%.3f,%.1fdeg) "
@@ -925,27 +906,6 @@ DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
   double best_cost = std::numeric_limits<double>::infinity();
   LongPlan rejected;
   int evaluated = 0;
-  const auto nominal_safe = [&](LongPlan& plan) {
-    if (!plan.full_valid) return;
-    v5::State x{pos.x, pos.y, yaw, current.v, current.w};
-    const int subdivisions = safetySubsteps(dt);
-    for (std::size_t i = 0; i < plan.stages.size(); ++i) {
-      const auto& u = plan.stages[i].control;
-      for (int j = 1; j <= subdivisions; ++j) {
-        const double offset = dt*j/subdivisions;
-        const auto sample = v5::propagate(x, {u.v,u.w}, offset);
-        if (!poseIsSafe(sample.x, sample.y, sample.yaw, margin, &plan.failure)) {
-          plan.failure.prediction_s = i*dt + offset;
-          plan.failure.control = u;
-          plan.first_invalid_stage = static_cast<int>(i);
-          plan.motion_valid = plan.first_invalid_stage >= planner_horizon_steps_;
-          plan.brake_valid = plan.full_valid = false;
-          return;
-        }
-      }
-      x = v5::propagate(x, {u.v,u.w}, dt);
-    }
-  };
   const int status = nlp::minimize(seed, steps, 350, 0.180, [&](const double* z) {
     ++evaluated;
     Control prev = prior;
@@ -979,8 +939,7 @@ DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
       prev = motion[i];
     }
     if (!std::isfinite(cost)) return nlp::Value{1e9,1e3};
-    auto trial = buildLongPlan(pose, motion, margin, now, false);
-    nominal_safe(trial);
+    auto trial = buildLongPlan(pose, current, motion, margin, now, false);
     if (!trial.full_valid) {
       const double violation = 1.0 - trial.failure.prediction_s /
           ((planner_horizon_steps_ + planner_brake_stages_)*dt + 1e-6);
@@ -994,66 +953,54 @@ DoubleNMPCController::LongPlan DoubleNMPCController::solvePlanner(
     return nlp::Value{cost, -1e-6};
   });
   LongPlan plan = nlp::usable(status) && !best.empty()
-      ? buildLongPlan(pose, best, margin, now, true) : std::move(rejected);
-  nominal_safe(plan);
-  plan.start_velocity = current;
+      ? buildLongPlan(pose, current, best, margin, now, true) : std::move(rejected);
   plan.solver_status = status;
   plan.evaluations = evaluated;
   return plan;
-}
-
-void DoubleNMPCController::advanceRolloutPose(RolloutPose& pose, const Control& control,
-                                              double period) {
-  pose.x += control.v * std::cos(pose.yaw) * period;
-  pose.y += control.v * std::sin(pose.yaw) * period;
-  pose.yaw = normalizeAngle(pose.yaw + control.w * period);
 }
 
 int DoubleNMPCController::safetySubsteps(double period) const {
   return std::max(1, static_cast<int>(std::ceil(period / safety_check_period_)));
 }
 
-bool DoubleNMPCController::appendCertifiedStage(LongPlan& plan,
-                                                RolloutPose& pose,
-                                                const Control& control,
-                                                double margin, bool measure) const {
-  const int substeps = safetySubsteps(planner_period_);
-  const double subperiod = planner_period_ / static_cast<double>(substeps);
-  double minimum_clearance = measure ? obstacleClearance(pose.x, pose.y) : obstacle_relevance_distance_;
-  const double stage_start_s = plan.stages.size() * planner_period_;
-  for (int substep = 0; substep < substeps; ++substep) {
-    if (!poseIsSafe(pose.x, pose.y, pose.yaw, margin, &plan.failure)) {
-      plan.failure.prediction_s = stage_start_s + substep * subperiod;
+bool DoubleNMPCController::appendCertifiedStage(LongPlan& plan, v5::State& state,
+                                               const Control& control, double margin, bool measure) const {
+  const int count = safetySubsteps(planner_period_);
+  const double start = plan.stages.size()*planner_period_;
+  double minimum = obstacle_relevance_distance_;
+  v5::State sample = state;
+  // Sample from the same boundary as the optimizer, without splitting its 0.16 s grid.
+  for (int j = plan.stages.empty() ? 0 : 1; j <= count; ++j) {
+    const double offset = planner_period_*j/count;
+    sample = v5::propagate(state, {control.v,control.w}, offset);
+    if (!poseIsSafe(sample.x,sample.y,sample.yaw,margin,&plan.failure)) {
+      plan.failure.prediction_s = start+offset;
       plan.failure.control = control;
       return false;
     }
-    advanceRolloutPose(pose, control, subperiod);
-    if (measure) minimum_clearance = std::min(minimum_clearance, obstacleClearance(pose.x, pose.y));
+    if (measure) minimum = std::min(minimum, footprintClearance(
+        sample.x,sample.y,sample.yaw,obstacle_relevance_distance_));
   }
-  if (!poseIsSafe(pose.x, pose.y, pose.yaw, margin, &plan.failure)) {
-    plan.failure.prediction_s = stage_start_s + planner_period_;
-    plan.failure.control = control;
-    return false;
-  }
-  // The next stage starts at the actual endpoint of the certified substeps.
-  plan.minimum_clearance = std::min(plan.minimum_clearance, minimum_clearance);
-  plan.stages.push_back({control, pose, minimum_clearance});
+  state = sample;
+  plan.minimum_clearance = std::min(plan.minimum_clearance, minimum);
+  plan.stages.push_back({control, {state.x,state.y,state.yaw}, minimum});
   return true;
 }
 
 DoubleNMPCController::LongPlan DoubleNMPCController::buildLongPlan(
-    const geometry_msgs::PoseStamped& pose, const std::vector<Control>& motion, double margin,
+    const geometry_msgs::PoseStamped& pose, const Control& current,
+    const std::vector<Control>& motion, double margin,
     const ros::Time& created_at, bool measure) const {
   LongPlan plan;
   plan.created_at = created_at;
   plan.margin = margin;
   plan.minimum_clearance = obstacle_relevance_distance_;
 
-  RolloutPose predicted_pose{pose.pose.position.x, pose.pose.position.y,
-                             tf2::getYaw(pose.pose.orientation)};
-  plan.start_pose = predicted_pose;
+  plan.start_pose = {pose.pose.position.x, pose.pose.position.y, tf2::getYaw(pose.pose.orientation)};
+  plan.start_velocity = current;
+  v5::State state{plan.start_pose.x,plan.start_pose.y,plan.start_pose.yaw,current.v,current.w};
   for (int stage = 0; stage < planner_horizon_steps_; ++stage) {
-    if (!appendCertifiedStage(plan, predicted_pose, motion[stage], margin, measure)) {
+    if (!appendCertifiedStage(plan, state, motion[stage], margin, measure)) {
       plan.first_invalid_stage = stage;
       return plan;
     }
@@ -1068,7 +1015,7 @@ DoubleNMPCController::LongPlan DoubleNMPCController::buildLongPlan(
         std::max(0.0, std::fabs(brake_control.w) -
                           max_angular_acceleration_ * planner_period_),
         brake_control.w);
-    if (!appendCertifiedStage(plan, predicted_pose, brake_control, margin, measure)) {
+    if (!appendCertifiedStage(plan, state, brake_control, margin, measure)) {
       plan.first_invalid_stage = planner_horizon_steps_ + stage;
       return plan;
     }
@@ -1084,241 +1031,64 @@ DoubleNMPCController::LongPlan DoubleNMPCController::buildLongPlan(
   return plan;
 }
 
-bool DoubleNMPCController::rolloutIsSafe(double x, double y, double yaw,
-                                          const Control& control, int steps,
-                                          double step_period, double margin,
-                                          SafetyFailure* failure) const {
-  const int substeps = safetySubsteps(step_period);
-  const double subperiod = step_period / static_cast<double>(substeps);
-  RolloutPose pose{x, y, yaw};
-  for (int step = 0; step < steps; ++step) {
-    for (int substep = 0; substep < substeps; ++substep) {
-      if (!poseIsSafe(pose.x, pose.y, pose.yaw, margin, failure)) {
-        if (failure) failure->prediction_s = (step * substeps + substep) * subperiod;
-        if (!worker_grid) ROS_WARN_THROTTLE(
-            0.25,
-            "[DOUBLE_NMPC_DIAG] rollout rejected: step=%d/%d substep=%d/%d "
-            "t=%.3fs pose=(%.3f,%.3f,%.1fdeg) command=(v=%.3f,w=%.3f) margin=%.3f",
-            step + 1, steps, substep + 1, substeps,
-            (step * substeps + substep) * subperiod, pose.x, pose.y, pose.yaw * 180.0 / M_PI,
-            control.v, control.w, margin);
-        return false;
+// For a feasibility query only cells closer than the threshold matter.
+// For telemetry use the same geometry with a larger search radius.
+double DoubleNMPCController::footprintClearance(double x, double y, double yaw, double limit,
+                                               SafetyFailure* failure) const {
+  auto* grid = worker_grid ? worker_grid : costmap_ros_->getCostmap();
+  if (failure) {
+    failure->x = x;
+    failure->y = y;
+    failure->yaw = yaw;
+    failure->reason = "invalid_grid_or_pose";
+  }
+  if (!grid || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(yaw)) return 0.0;
+  const double r = grid->getResolution();
+  const int nx = grid->getSizeInCellsX(), ny = grid->getSizeInCellsY();
+  if (!(r > 0) || nx <= 0 || ny <= 0) return 0.0;
+  const BodyFootprint body(yaw);
+  const double cx = x-grid->getOriginX(), cy = y-grid->getOriginY();
+  const double edge = std::min(std::min(cx,nx*r-cx)-body.ex, std::min(cy,ny*r-cy)-body.ey);
+  if (failure) failure->reason = "out_of_map";
+  if (edge <= 0) return 0.0;
+  double best = std::min(limit, edge);
+  const int xmin = std::max(0, static_cast<int>(std::floor((cx-body.ex-best)/r)));
+  const int ymin = std::max(0, static_cast<int>(std::floor((cy-body.ey-best)/r)));
+  const int xmax = std::min(nx-1, static_cast<int>((cx+body.ex+best)/r));
+  const int ymax = std::min(ny-1, static_cast<int>((cy+body.ey+best)/r));
+  for (int j = ymin; j <= ymax; ++j) {
+    for (int i = xmin; i <= xmax; ++i) {
+      const int cost = grid->getCost(i,j);
+      if (cost < costmap_2d::LETHAL_OBSTACLE) continue;
+      const double dx = (i+0.5)*r-cx, dy = (j+0.5)*r-cy;
+      if (std::abs(dx) >= body.ex+0.5*r+best || std::abs(dy) >= body.ey+0.5*r+best) continue;
+      const double gap = body.gap(dx,dy,0.5*r);
+      if (gap >= best) continue;
+      best = gap;
+      if (failure) {
+        failure->reason = cost == costmap_2d::NO_INFORMATION ? "unknown" : "lethal";
+        failure->mx = i;
+        failure->my = j;
+        failure->cell_x = x+dx;
+        failure->cell_y = y+dy;
+        failure->cost = cost;
       }
-      advanceRolloutPose(pose, control, subperiod);
+      if (best == 0.0) return best;
     }
   }
-  const bool final_pose_safe = poseIsSafe(pose.x, pose.y, pose.yaw, margin, failure);
-  if (!final_pose_safe) {
-    if (failure) failure->prediction_s = steps * step_period;
-    if (!worker_grid) ROS_WARN_THROTTLE(
-        0.25,
-        "[DOUBLE_NMPC_DIAG] rollout rejected at final pose: t=%.3fs "
-        "pose=(%.3f,%.3f,%.1fdeg) command=(v=%.3f,w=%.3f) margin=%.3f",
-        steps * step_period, pose.x, pose.y, pose.yaw * 180.0 / M_PI, control.v, control.w, margin);
-  }
-  return final_pose_safe;
+  return best;
 }
 
 bool DoubleNMPCController::poseIsSafe(double x, double y, double yaw, double margin,
                                       SafetyFailure* failure) const {
-  const auto record_failure = [&](const char* reason, double sample_x, double sample_y) {
-    if (!failure) return;
-    failure->reason = reason;
-    failure->x = x;
-    failure->y = y;
-    failure->yaw = yaw;
-    failure->sample_x = sample_x;
-    failure->sample_y = sample_y;
-  };
-  auto* costmap = worker_grid ? worker_grid : costmap_ros_->getCostmap();
-  if (costmap == nullptr) {
-    record_failure("no_costmap", x, y);
-    return false;
+  const double gap = footprintClearance(x,y,yaw,margin,failure);
+  if (gap + 1e-10 >= margin && gap > 0.0) return true;
+  if (failure) failure->clearance = gap;
+  if (!worker_grid) {
+    ROS_WARN_THROTTLE(0.25, "DoubleNMPC footprint unsafe: pose=(%.3f,%.3f,%.3f) gap_m=%.5f required_m=%.5f",
+                      x,y,yaw,gap,margin);
   }
-
-  // The real vehicle is 0.60 m long by 0.30 m wide.  Check the rectangular
-  // body in its current heading instead of using a conservative circular
-  // envelope (robot_radius_ + margin).  Sampling at half-cell spacing keeps
-  // this check aligned with the costmap resolution while remaining small.
-  const double half_length = kBodyHalfLength + margin;
-  const double half_width = kBodyHalfWidth + margin;
-  const double resolution = std::max(costmap->getResolution(), 1e-3);
-  const double sample_step = 0.5 * resolution;
-  const double cos_yaw = std::cos(yaw);
-  const double sin_yaw = std::sin(yaw);
-  if (!worker_grid) ROS_INFO_ONCE(
-      "DoubleNMPC footprint safety check enabled: body=0.600x0.300m "
-      "margin=runtime sample_step=%.3fm robot_radius_param=%.3fm",
-      sample_step, robot_radius_);
-  std::size_t sample_index = 0;
-  for (double local_x = -half_length; local_x <= half_length + 1e-9;
-       local_x += sample_step) {
-    for (double local_y = -half_width; local_y <= half_width + 1e-9;
-         local_y += sample_step) {
-      const double sample_x = x + local_x * cos_yaw - local_y * sin_yaw;
-      const double sample_y = y + local_x * sin_yaw + local_y * cos_yaw;
-      unsigned int mx = 0;
-      unsigned int my = 0;
-      if (!costmap->worldToMap(sample_x, sample_y, mx, my)) {
-        record_failure("out_of_map", sample_x, sample_y);
-        if (failure) {
-          failure->sample_body_x = local_x;
-          failure->sample_body_y = local_y;
-        }
-        if (!worker_grid) ROS_WARN_THROTTLE(
-            0.25,
-            "DoubleNMPC footprint unsafe: reason=out_of_map center=(%.3f,%.3f) "
-            "yaw=%.3f local=(%.3f,%.3f) world=(%.3f,%.3f) "
-            "body=(%.3f x %.3f) margin=%.3f sample=%zu "
-            "map_origin=(%.3f,%.3f) map_size=(%.3f,%.3f)",
-            x, y, yaw, local_x, local_y, sample_x, sample_y,
-            2.0 * half_length, 2.0 * half_width, margin, sample_index,
-            costmap->getOriginX(), costmap->getOriginY(),
-            costmap->getSizeInMetersX(), costmap->getSizeInMetersY());
-        return false;
-      }
-      const unsigned char cost = costmap->getCost(mx, my);
-      if (cost == costmap_2d::NO_INFORMATION || cost >= costmap_2d::LETHAL_OBSTACLE) {
-        double cell_x = 0.0;
-        double cell_y = 0.0;
-        costmap->mapToWorld(mx, my, cell_x, cell_y);
-        const char* reason = cost == costmap_2d::NO_INFORMATION ? "unknown" : "lethal";
-        record_failure(reason, sample_x, sample_y);
-        if (failure) {
-          failure->sample_body_x = local_x;
-          failure->sample_body_y = local_y;
-          failure->mx = static_cast<int>(mx);
-          failure->my = static_cast<int>(my);
-          failure->cell_x = cell_x;
-          failure->cell_y = cell_y;
-          failure->cost = cost;
-          for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-              const int ix = failure->mx + dx;
-              const int iy = failure->my + dy;
-              if (ix >= 0 && iy >= 0 && ix < static_cast<int>(costmap->getSizeInCellsX()) &&
-                  iy < static_cast<int>(costmap->getSizeInCellsY())) {
-                failure->neighbor_costs[(dy + 1) * 3 + dx + 1] =
-                    dx == 0 && dy == 0 ? cost : costmap->getCost(ix, iy);
-              }
-            }
-          }
-        }
-        if (!worker_grid) ROS_WARN_THROTTLE(
-            0.25,
-            "DoubleNMPC footprint unsafe: reason=%s center=(%.3f,%.3f) "
-            "yaw=%.3f local=(%.3f,%.3f) world=(%.3f,%.3f) "
-            "cell=(%u,%u) cell_world=(%.3f,%.3f) cost=%u "
-            "body=(%.3f x %.3f) margin=%.3f sample=%zu",
-            reason,
-            x, y, yaw, local_x, local_y, sample_x, sample_y,
-            mx, my, cell_x, cell_y, static_cast<unsigned int>(cost),
-            2.0 * half_length, 2.0 * half_width, margin, sample_index);
-        return false;
-      }
-      ++sample_index;
-    }
-  }
-  return true;
-}
-
-double DoubleNMPCController::obstacleClearance(double x, double y) const {
-  auto* costmap = worker_grid ? worker_grid : costmap_ros_->getCostmap();
-  if (costmap == nullptr) {
-    return 0.0;
-  }
-  const double resolution = costmap->getResolution();
-  if (resolution <= 0.0) {
-    return 0.0;
-  }
-
-  // Search occupied cells in the relevant square, then measure to each cell's
-  // boundary. Unlike the former concentric-ring search, this produces a
-  // continuous Euclidean distance as the robot moves through the costmap.
-  int min_mx = 0;
-  int min_my = 0;
-  int max_mx = 0;
-  int max_my = 0;
-  costmap->worldToMapEnforceBounds(x - obstacle_relevance_distance_,
-                                   y - obstacle_relevance_distance_, min_mx, min_my);
-  costmap->worldToMapEnforceBounds(x + obstacle_relevance_distance_,
-                                   y + obstacle_relevance_distance_, max_mx, max_my);
-
-  double minimum_clearance = obstacle_relevance_distance_;
-  const double half_cell = 0.5 * resolution;
-  for (int my = min_my; my <= max_my; ++my) {
-    for (int mx = min_mx; mx <= max_mx; ++mx) {
-      const unsigned char cost = costmap->getCost(static_cast<unsigned int>(mx),
-                                                   static_cast<unsigned int>(my));
-      if (cost != costmap_2d::NO_INFORMATION && cost < costmap_2d::LETHAL_OBSTACLE) {
-        continue;
-      }
-
-      double cell_x = 0.0;
-      double cell_y = 0.0;
-      costmap->mapToWorld(static_cast<unsigned int>(mx), static_cast<unsigned int>(my),
-                          cell_x, cell_y);
-      const double dx = std::max(std::fabs(x - cell_x) - half_cell, 0.0);
-      const double dy = std::max(std::fabs(y - cell_y) - half_cell, 0.0);
-      minimum_clearance = std::min(minimum_clearance, std::hypot(dx, dy));
-    }
-  }
-  return minimum_clearance;
-}
-
-double DoubleNMPCController::footprintClearance(double x, double y, double yaw) const {
-  auto* costmap = worker_grid ? worker_grid : costmap_ros_->getCostmap();
-  if (!costmap) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  const std::lock_guard<costmap_2d::Costmap2D::mutex_t> lock(*costmap->getMutex());
-  if (costmap->getResolution() <= 0.0) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-
-  const double c = std::cos(yaw);
-  const double s = std::sin(yaw);
-  const double extent_x = std::abs(c) * kBodyHalfLength + std::abs(s) * kBodyHalfWidth;
-  const double extent_y = std::abs(s) * kBodyHalfLength + std::abs(c) * kBodyHalfWidth;
-  const double cell = 0.5 * costmap->getResolution();
-  const double cell_extent = cell * (std::abs(c) + std::abs(s));
-  double clearance = std::numeric_limits<double>::infinity();
-  for (unsigned int my = 0; my < costmap->getSizeInCellsY(); ++my) {
-    for (unsigned int mx = 0; mx < costmap->getSizeInCellsX(); ++mx) {
-      if (costmap->getCost(mx, my) != costmap_2d::LETHAL_OBSTACLE) {
-        continue;
-      }
-      double cell_x, cell_y;
-      costmap->mapToWorld(mx, my, cell_x, cell_y);
-      const double dx = cell_x - x;
-      const double dy = cell_y - y;
-      if (pointToBox(dx, dy, extent_x + cell, extent_y + cell) >= clearance) {
-        continue;
-      }
-      const double local_x = c * dx + s * dy;
-      const double local_y = -s * dx + c * dy;
-      // Test overlap on the two world axes and the two footprint axes.
-      if (std::abs(dx) <= extent_x + cell && std::abs(dy) <= extent_y + cell &&
-          std::abs(local_x) <= kBodyHalfLength + cell_extent &&
-          std::abs(local_y) <= kBodyHalfWidth + cell_extent) {
-        return 0.0;
-      }
-      // For disjoint rectangles a closest pair includes a vertex of one box.
-      for (double sign_x : {-1.0, 1.0}) {
-        for (double sign_y : {-1.0, 1.0}) {
-          const double bx = sign_x * kBodyHalfLength;
-          const double by = sign_y * kBodyHalfWidth;
-          clearance = std::min(clearance, pointToBox(dx - c * bx + s * by,
-                                                     dy - s * bx - c * by, cell, cell));
-          const double cx = dx + sign_x * cell;
-          const double cy = dy + sign_y * cell;
-          clearance = std::min(clearance, pointToBox(c * cx + s * cy, -s * cx + c * cy,
-                                                     kBodyHalfLength, kBodyHalfWidth));
-        }
-      }
-    }
-  }
-  return std::isfinite(clearance) ? clearance : std::numeric_limits<double>::quiet_NaN();
+  return false;
 }
 
 DoubleNMPCController::TrackingPrediction DoubleNMPCController::evaluateTrackingPrediction(
@@ -1330,7 +1100,7 @@ DoubleNMPCController::TrackingPrediction DoubleNMPCController::evaluateTrackingP
   for (std::size_t step = 0; step <= trajectory.states.size(); ++step) {
     const auto& state = step == 0 ? actual : trajectory.states[step-1];
     const double x = state.x, y = state.y, yaw = state.yaw;
-    prediction.minimum_clearance = std::min(prediction.minimum_clearance, obstacleClearance(x, y));
+    prediction.minimum_clearance = std::min(prediction.minimum_clearance, footprintClearance(x, y, yaw, obstacle_relevance_distance_));
     std::size_t nearest = 0;
     double nearest_distance = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < global_plan_.size(); ++i) {
@@ -1464,11 +1234,7 @@ v5::Solution DoubleNMPCController::solveTracking(
 bool DoubleNMPCController::sequenceIsSafe(const v5::State& actual,
                                           const v5::Solution& solution,
                                           double margin, SafetyFailure* failure) const {
-  // Preserve the existing held-command safety guard as well as checking all
-  // stages of the actual optimization trajectory with the same padded body.
-  const Control first{solution.u[0].v, solution.u[0].w};
-  if (!rolloutIsSafe(actual.x, actual.y, actual.yaw, first, tracking_horizon_steps_,
-                     control_period_, margin, failure)) return false;
+  if (!poseIsSafe(actual.x,actual.y,actual.yaw,margin,failure)) return false;
   const int count = safetySubsteps(v5::step);
   for (std::size_t i = 0; i < solution.u.size(); ++i) {
     const auto& start = i == 0 ? actual : solution.states[i-1];
@@ -1540,7 +1306,7 @@ void DoubleNMPCController::updateTrackingMargin(const TrackingPrediction& predic
   // Larger clearance margins matter only around obstacles. In open space they stay at
   // nominal/relaxed values. Fixed mode has identical lower and upper bounds.
   const double relevance = clamp((obstacle_relevance_distance_ - clearance) /
-                                     std::max(obstacle_relevance_distance_ - robot_radius_, 1e-3),
+                                     std::max(obstacle_relevance_distance_ - nominal_margin_, 1e-3),
                                  0.0, 1.0);
   double desired_margin = nominal_margin_;
   if (tracking_risk_ < margin_relax_risk_) {

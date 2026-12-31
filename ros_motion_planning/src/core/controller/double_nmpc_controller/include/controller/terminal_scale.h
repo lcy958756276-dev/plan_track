@@ -34,11 +34,11 @@ struct TerminalScale {
   double max_margin_m;
 };
 
-inline TerminalScale makeTerminalScale(double d, bool dynamic) {
-  // Keep the ROS controller's original 2 to 6 cm range at d = 2 cm.
+inline TerminalScale makeTerminalScale(double d, bool dynamic, double fixed_safe = 0.02) {
+  const double base = d + fixed_safe;
   // Online padding never changes the terminal set.
   constexpr double max_extra_m = 0.04;
-  return {terminalAlpha(d), d, dynamic ? d + max_extra_m : d};
+  return {terminalAlpha(d), base, dynamic ? base + max_extra_m : base};
 }
 
 inline double headingSpeedScale(bool enabled, double error_rad) {
