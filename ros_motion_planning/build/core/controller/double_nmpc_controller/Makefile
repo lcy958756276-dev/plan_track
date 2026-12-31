@@ -168,6 +168,21 @@ depend:
 .PHONY : depend
 
 # Convenience name for target.
+core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/rule:
+	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f CMakeFiles/Makefile2 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/rule
+.PHONY : core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/rule
+
+# Convenience name for target.
+double_nmpc_terminal_test: core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/rule
+
+.PHONY : double_nmpc_terminal_test
+
+# fast build rule for target.
+double_nmpc_terminal_test/fast:
+	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/build.make core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/build
+.PHONY : double_nmpc_terminal_test/fast
+
+# Convenience name for target.
 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/rule:
 	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f CMakeFiles/Makefile2 core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/rule
 .PHONY : core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/rule
@@ -209,6 +224,33 @@ src/double_nmpc_controller.cpp.s:
 	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/build.make core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.s
 .PHONY : src/double_nmpc_controller.cpp.s
 
+test/terminal_prediction_test.o: test/terminal_prediction_test.cpp.o
+
+.PHONY : test/terminal_prediction_test.o
+
+# target to build an object file
+test/terminal_prediction_test.cpp.o:
+	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/build.make core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/test/terminal_prediction_test.cpp.o
+.PHONY : test/terminal_prediction_test.cpp.o
+
+test/terminal_prediction_test.i: test/terminal_prediction_test.cpp.i
+
+.PHONY : test/terminal_prediction_test.i
+
+# target to preprocess a source file
+test/terminal_prediction_test.cpp.i:
+	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/build.make core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/test/terminal_prediction_test.cpp.i
+.PHONY : test/terminal_prediction_test.cpp.i
+
+test/terminal_prediction_test.s: test/terminal_prediction_test.cpp.s
+
+.PHONY : test/terminal_prediction_test.s
+
+# target to generate assembly for a file
+test/terminal_prediction_test.cpp.s:
+	cd /home/lcy/robot_graduation/ros_motion_planning/build && $(MAKE) -f core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/build.make core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_terminal_test.dir/test/terminal_prediction_test.cpp.s
+.PHONY : test/terminal_prediction_test.cpp.s
+
 # Help Target
 help:
 	@echo "The following are some of the valid targets for this Makefile:"
@@ -222,10 +264,14 @@ help:
 	@echo "... rebuild_cache"
 	@echo "... edit_cache"
 	@echo "... test"
+	@echo "... double_nmpc_terminal_test"
 	@echo "... double_nmpc_controller"
 	@echo "... src/double_nmpc_controller.o"
 	@echo "... src/double_nmpc_controller.i"
 	@echo "... src/double_nmpc_controller.s"
+	@echo "... test/terminal_prediction_test.o"
+	@echo "... test/terminal_prediction_test.i"
+	@echo "... test/terminal_prediction_test.s"
 .PHONY : help
 
 

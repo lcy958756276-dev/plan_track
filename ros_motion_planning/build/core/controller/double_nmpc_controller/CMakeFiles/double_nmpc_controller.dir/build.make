@@ -79,6 +79,7 @@ double_nmpc_controller_EXTERNAL_OBJECTS =
 
 /home/lcy/robot_graduation/ros_motion_planning/devel/lib/libdouble_nmpc_controller.so: core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/src/double_nmpc_controller.cpp.o
 /home/lcy/robot_graduation/ros_motion_planning/devel/lib/libdouble_nmpc_controller.so: core/controller/double_nmpc_controller/CMakeFiles/double_nmpc_controller.dir/build.make
+/home/lcy/robot_graduation/ros_motion_planning/devel/lib/libdouble_nmpc_controller.so: /usr/lib/aarch64-linux-gnu/libnlopt.so
 /home/lcy/robot_graduation/ros_motion_planning/devel/lib/libdouble_nmpc_controller.so: /usr/lib/liborocos-kdl.so
 /home/lcy/robot_graduation/ros_motion_planning/devel/lib/libdouble_nmpc_controller.so: /usr/lib/liborocos-kdl.so
 /home/lcy/robot_graduation/ros_motion_planning/devel/lib/libdouble_nmpc_controller.so: /opt/ros/noetic/lib/libbase_local_planner.so
