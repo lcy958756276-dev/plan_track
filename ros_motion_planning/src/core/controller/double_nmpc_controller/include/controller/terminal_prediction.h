@@ -3,6 +3,7 @@
 #include <cmath>
 #include <array>
 #include <limits>
+#include "controller/nlp_solver.h"
 #include "controller/terminal_scale.h"
 
 namespace rmp { namespace controller { namespace v5 {
@@ -77,6 +78,7 @@ struct Solution {
   std::array<State, 3> states{};
   double cost = std::numeric_limits<double>::infinity();
   double terminal_eta = std::numeric_limits<double>::infinity();
+  int solver_status = 0;
   bool valid = false;
 };
 
@@ -110,40 +112,42 @@ inline bool better(const Solution& a, const Solution& b) {
   return a.cost < b.cost;
 }
 
-// Bounded direct search over all six variables. Reproject the whole sequence
-// after every move because each slew constraint depends on the preceding input.
+// Optimize all three command pairs. Project onto the drive constraints and
+// give COBYLA the unrelaxed terminal inequality. Recheck safety independently.
 template<class Project, class Safe>
 inline Solution solve(const State& x, const Nodes& ref, double alpha, Input previous,
                       Project project, Safe safe) {
   Solution best;
-  auto consider = [&](Sequence u) {
+  std::vector<double> seed, steps;
+  Input last = previous;
+  for (std::size_t i = 0; i < 3; ++i) {
+    auto u = ref[i].input;
+    if (!project(i, last, u)) u = last;
+    seed.insert(seed.end(), {u.v, u.w});
+    steps.insert(steps.end(), {0.015, 0.06});
+    last = u;
+  }
+  const Input nominal_first{seed[0], seed[1]};
+  const int status = nlp::minimize(seed, steps, 100, 0.005, [&](const double* z) {
+    Sequence u{};
     for (std::size_t i = 0; i < u.size(); ++i) {
-      if (!project(i, i ? u[i-1] : previous, u[i])) return;
+      u[i] = {z[2*i], z[2*i+1]};
+      if (!project(i, i ? u[i-1] : previous, u[i])) return nlp::Value{1e9, 1e4};
     }
     auto trial = evaluate(x, u, ref, alpha);
-    if (!std::isfinite(trial.cost) || !std::isfinite(trial.terminal_eta) ||
-        !better(trial, best)) return;
-    if (trial.terminal_eta <= acceptanceLimit && !safe(trial)) return;
-    best = trial;
-  };
-  consider({{ref[0].input, ref[1].input, ref[2].input}});
-  if (best.cost > 1e-16) {
-    consider({{previous, previous, previous}});
-    consider(Sequence{});
-  }
-  for (double radius = 1.0; radius >= 1.0/1024.0 && best.cost > 1e-16; radius *= 0.5) {
-    for (std::size_t i = 0; i < best.u.size(); ++i) {
-      for (int axis = 0; axis < 2; ++axis) {
-        for (double sign : {-1.0, 1.0}) {
-          auto trial = best.u;
-          if (axis == 0) trial[i].v += sign * radius * 0.22;
-          else trial[i].w += sign * radius * 0.50;
-          consider(trial);
-        }
-      }
-    }
-  }
-  best.valid = best.terminal_eta <= acceptanceLimit;
+    // The first move is issued faster than the prediction grid. Penalize
+    // alternating corrections away from its reachable nominal input.
+    trial.cost += 2.0*square(u[0].v - nominal_first.v) +
+                  0.5*square(u[0].w - nominal_first.w);
+    if (!std::isfinite(trial.cost) || !std::isfinite(trial.terminal_eta))
+      return nlp::Value{1e9, 1e4};
+    if (trial.terminal_eta <= acceptanceLimit && !safe(trial))
+      return nlp::Value{trial.cost + 1000.0, 10.0};
+    if (better(trial, best)) best = trial;
+    return nlp::Value{trial.cost, trial.terminal_eta - 1.0};
+  });
+  best.solver_status = status;
+  best.valid = nlp::usable(status) && best.terminal_eta <= acceptanceLimit;
   return best;
 }
 

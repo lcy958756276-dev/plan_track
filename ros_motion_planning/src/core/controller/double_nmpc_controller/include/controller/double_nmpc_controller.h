@@ -50,19 +50,6 @@ private:
     bool has_tangent{false};
   };
 
-  struct ControlSearchStats {
-    double steering_error_rad{0.0};
-    double speed_heading_error_rad{0.0};
-    double sampled_speed_max{0.0};
-    double max_speed_w_min{0.0};
-    double max_speed_w_max{0.0};
-    double motion_safe_speed_max{0.0};
-    double selected_speed{0.0};
-    int motion_safe_count{0};
-    int max_speed_motion_safe_count{0};
-    bool selected{false};
-  };
-
   struct PathSpeed {
     double arc_m;
     double local_cap_mps;
@@ -109,6 +96,8 @@ private:
     bool motion_valid{false};
     bool brake_valid{false};
     bool full_valid{false};
+    int solver_status{0};
+    int evaluations{0};
     int first_invalid_stage{-1};
     double minimum_clearance{0.0};
     std::vector<LongPlanStage> stages;
@@ -120,16 +109,14 @@ private:
   PathProjection projectOntoPath(const geometry_msgs::PoseStamped& pose,
                                  double minimum_arc_length) const;
   geometry_msgs::PoseStamped poseAtPathArcLength(double arc_length) const;
-  Control choosePlannerControl(const geometry_msgs::PoseStamped& pose, const Control& current,
-                        const geometry_msgs::PoseStamped& reference, int horizon_steps,
-                        double step_period, double speed_cap, double margin,
-                        const PathProjection* speed_projection = nullptr,
-                        ControlSearchStats* stats = nullptr) const;
+  LongPlan solvePlanner(const geometry_msgs::PoseStamped& pose, const Control& current,
+                        const PathProjection& projection, double speed_cap, double lookahead,
+                        double margin, const ros::Time& now, bool conservative) const;
   LongPlan buildLongPlan(const geometry_msgs::PoseStamped& pose,
-                         const Control& first_control, double margin,
-                         const ros::Time& created_at) const;
+                         const std::vector<Control>& motion, double margin,
+                         const ros::Time& created_at, bool measure) const;
   bool appendCertifiedStage(LongPlan& plan, RolloutPose& pose,
-                            const Control& control, double margin) const;
+                            const Control& control, double margin, bool measure) const;
   static void advanceRolloutPose(RolloutPose& pose, const Control& control, double period);
   int safetySubsteps(double period) const;
   bool rolloutIsSafe(double x, double y, double yaw, const Control& control,
@@ -162,7 +149,6 @@ private:
   bool goal_reached_{false};
   tf2_ros::Buffer* tf_{nullptr};
   ros::Time last_planner_update_;
-  geometry_msgs::PoseStamped planner_reference_;
   Control planner_command_;
   double path_progress_{0.0};
   double global_plan_length_{0.0};

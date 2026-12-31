@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.0.2)
 project(double_nmpc_controller)
 
+# Only the NLopt C API is needed. Older Jetson images may lack NLoptConfig.cmake.
+find_path(NLOPT_INCLUDE_DIR nlopt.h)
+find_library(NLOPT_LIBRARY NAMES nlopt)
+if(NOT NLOPT_INCLUDE_DIR OR NOT NLOPT_LIBRARY)
+  message(FATAL_ERROR "NLopt C library missing. Install libnlopt-dev and rerun catkin_make --force-cmake")
+endif()
 find_package(catkin REQUIRED COMPONENTS
   costmap_2d
   geometry_msgs
@@ -23,6 +29,7 @@ catkin_package(
 include_directories(
   include
   ${catkin_INCLUDE_DIRS}
+  ${NLOPT_INCLUDE_DIR}
 )
 
 add_library(${PROJECT_NAME}
@@ -30,10 +37,12 @@ add_library(${PROJECT_NAME}
 )
 
 target_link_libraries(${PROJECT_NAME}
+  ${NLOPT_LIBRARY}
   ${catkin_LIBRARIES}
 )
 
 if(CATKIN_ENABLE_TESTING)
   add_executable(double_nmpc_terminal_test test/terminal_prediction_test.cpp)
+  target_link_libraries(double_nmpc_terminal_test ${NLOPT_LIBRARY})
   add_test(NAME double_nmpc_terminal_prediction COMMAND double_nmpc_terminal_test)
 endif()

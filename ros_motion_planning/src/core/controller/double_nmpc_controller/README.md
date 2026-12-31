@@ -3,15 +3,35 @@
 `double_nmpc_controller/DoubleNMPCController` is a new `move_base` local-planner plugin.
 It leaves the existing APF controller and the physical wheelbase compensation unchanged.
 
-### Three-step tracking
+### Building and checking the two NLP solvers
 
-The long planner refreshes every 0.10 s by default. It checks six 0.48 s
-motion stages and a three-stage brake tail. Before handoff, if the requested
-jump cannot be tracked, the planner tries a rate-limited reference and repeats
-the long-plan collision and brake checks. Look for `[TMPC_HANDOFF]` in the log.
+On the Ubuntu ROS target, install the NLopt C library and rebuild from the
+`ros_motion_planning` catkin workspace after sourcing ROS.
+
+```bash
+sudo apt-get install libnlopt-dev
+catkin_make --force-cmake --pkg double_nmpc_controller
+source devel/setup.bash
+```
+
+Both layers use NLopt COBYLA. Check `[NMPC_SOLVER]` at startup. The default
+long problem has 12 variables and the short problem has 6. The per-call
+limits are 100 evaluations and 12 ms for planning or 5 ms for tracking.
+A cycle can include retries and costmap checks. These limits do not guarantee
+a 50 ms cycle. Measure timing on the target. Status 5 and 6 indicate evaluation
+and time limits respectively. Only a checked feasible iterate may be used
+after either limit or roundoff termination. Hard solver errors reject the plan.
+
+The planner refreshes every 0.10 s. It optimizes six independent pairs of
+linear and angular commands, with a duration of 0.48 s each. Inputs are
+projected onto the drive limits. A three-stage braking tail starts from the
+last optimized command. The collision constraint checks both the kinematic
+and nominal lag trajectories. A conservative retry solves the entire horizon
+again. See `[NMPC_LONG_SPEED]` for status and `[RMPC_STAGE]` at debug level
+for each motion input.
 
 The tracker runs at the command frequency (20 Hz by default). It optimizes
-three pairs of linear and angular commands with a bounded coordinate search
+three pairs of linear and angular commands with a terminal inequality
 over 3 x 0.16 s. Only the first pair is issued. Its rate limits use the actual
 command period. The other two pairs use the prediction interval. The terminal
 reference is sampled at the plan age plus 0.48 s. Both nominal trajectories
@@ -19,6 +39,7 @@ use the V5 midpoint model with linear and angular time constants 0.70 s and
 0.62 s. These constants come from the MATLAB nominal model and require
 hardware validation. The long planner retains its kinematic safety rollout.
 
+The cost penalizes first-command deviation from the reachable nominal input.
 The solver minimizes tracking cost subject to the terminal condition
 `eta = e' P e / alpha^2 <= 1` with the MATLAB acceptance tolerance of 0.008.
 It checks the predicted sequence against the costmap and retains the original

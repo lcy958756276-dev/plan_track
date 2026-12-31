@@ -74,12 +74,25 @@ int main() {
   CHECK(ramp.u[0].v <= 0.0125 && ramp.u[1].v > ramp.u[0].v);
   CHECK(std::abs(evaluate({}, ramp.u, straight, alpha).terminal_eta-ramp.terminal_eta) < 1e-12);
 
-  // Exercise all six search directions with a displaced terminal target.
+  // Exercise the nonlinear solve with a displaced terminal target.
   auto shifted = start;
   shifted.x += 0.01;
   shifted.yaw += 0.02;
   const auto corrected = solve(shifted, ref, alpha, {}, free, clear);
   CHECK(corrected.valid && corrected.cost < evaluate(shifted, exact.u, ref, alpha).cost);
   CHECK(acceptanceLimit == 1.008);
+  CHECK(corrected.solver_status != 0);
+  // Test the 12-variable callback and constraint with a known feasible minimum.
+  int calls = 0;
+  double minimum = 1e6;
+  const int status = nlp::minimize(std::vector<double>(12, 0.0),
+      std::vector<double>(12, 0.1), 400, 0.5, [&](const double* z) {
+        ++calls;
+        double cost = 0;
+        for (int i = 0; i < 12; ++i) cost += square(z[i] - 0.01*(i+1));
+        if (z[0] <= 0.0050001) minimum = std::min(minimum, cost);
+        return nlp::Value{cost, z[0] - 0.005};
+      });
+  CHECK(nlp::usable(status) && calls > 12 && minimum < 0.0001);
   return 0;
 }
